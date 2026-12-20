@@ -13,7 +13,7 @@
 | 插件 | 入口 | 复用范围与保留的行为 |
 | --- | --- | --- |
 | 常驻会话 `watched-sessions` | 主入口、`catalog`、`attention`、`drafts`、`preferences` | 顶部常驻区和普通列表共用活动判定及切换顺序。常驻顺序、拖拽、计时、默认视图仍由插件管理。 |
-| 查看归档会话 `archived-session-viewer` | 主入口、`archive`、`catalog` | 单独启用时提供列表。同时启用常驻时交出列表，继续提供只读面板和最终权限检查。 |
+| 查看归档会话 `archived-session-viewer` | 主入口、`archive`、`catalog` | 单独启用时提供列表。同时启用常驻时交出列表，继续通过原生主视图提供只读归档查看与最终权限检查。 |
 | ACP `acp-agents` | 主入口 | 提供本地对话摘要、选择与操作。接管完成后转向原生目标并保留原件入口。 |
 | 会话列表视图 `session-list-toggle` | `scope`、`catalog`、`attention`、`drafts`、`preferences` | 从当前列表取得排除集、归档目标、ACP 行归组与活动标志。独立管理普通行的计数、三态视图和分页。 |
 | 工作区切换 `workspace-switcher` | `catalog`、`attention`、`search`、`archive` | 弹窗沿用自己的分组、排序和快捷键。正文和旧标题并行搜索，归档只在面板接手后关闭弹窗。 |
@@ -21,7 +21,7 @@
 | 合起侧栏会话状态 `collapsed-sidebar-status` | `catalog`、`attention`、`preferences` | 按完整目录单次统计。子代理活动归入父会话，常驻摘要独立，隐藏某组后仍可归入下一组。 |
 | 工作区标题标签 `workspace-title-badge` | `scope` | 跟随分组和归档筛选。完整实时快照可用时停止轮询，缺失字段才从原生视图偏好回读。 |
 | 会话标题历史 `session-title-history` | `search` | 提供旧标题查询。客户端核对返回值协议，Host 校验归档范围，索引和 HTTP 接口仍由插件维护。 |
-| 版本工作台 `repo-atelier` | `catalog` | 目录就绪后，返回会话和最近活动排序排除侧边会话与子代理。保留当前、非空、空白和工作区的回退次序。 |
+| 版本工作台 `repo-atelier` | `catalog`、`archive` | 目录就绪后，返回会话和最近活动排序排除侧边会话与子代理；回合尾横幅标记为归档安全。保留当前、非空、空白和工作区的回退次序。 |
 | 模型预设 `model-presets` | `catalog` | 最近使用统计保留 50 个非空主对话的窗口。团队按钮另查实时子代理状态，目录未到时保留原有行为。 |
 | 配置模块化改良计划 `atlas-profile` | `preferences` | 只在应用场景设置时写入「隐藏普通列表」和「点击计数打开快捷搜索」两项设备偏好。同页通知使用原存储键。 |
 | 会话草稿 `session-draft` | 原生行首及 `sessionDraftIndicators` | 行首铅笔让位于计划任务标记。常驻区和普通区按同一份草稿编号集合保留需关注项。 |
@@ -51,10 +51,9 @@ if (archived.has(id) && isListedSession(sessions.byId[id]) && requestArchive(ctx
   完整浏览区还要求 `viewing` 和 `viewLabel`，以同步选中行、悬浮提示和读屏文案。
   列表的只读操作和双向引用核对 `session/events` 和 `session/follow`，最终授权仍由面板检查。
 - 查看器让归档正文里的插件控件默认不可用。
-  只读、跳转到其他会话或另开新对话的控件可以在自身或祖先元素上加 `ARCHIVE_SAFE`（`data-archive-safe`），
+  只读、跳转到其他会话、工作区检查或另开新对话的控件可以在自身或祖先元素上加 `ARCHIVE_SAFE`（`data-archive-safe`），
   标记覆盖整棵子树，包括移到插槽外层以外的卡片。
-  标记不能用于写入归档会话或启动其模型的控件。
-  需要右侧边栏的文件链接即使在标记区域内也保持不可用。
+  标记不能用于写入归档会话或启动其模型的控件；原生文件链接和右侧边栏阅读操作现在已在主视图中直接可用。
 - [列表快照](../src/scope.ts)只跟随当前 `sidebar.workspaces` 登记。
   `localRows` 面向普通区筛选，不提供可调用原生 API 的会话编号。
   仅需要原生会话的插件继续读取原生目录。窄栏或原生列表没有快照时，不应沿用上一个提供方的排除集。
