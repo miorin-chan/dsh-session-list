@@ -50,6 +50,11 @@ if (archived.has(id) && isListedSession(sessions.byId[id]) && requestArchive(ctx
   仅跳转的调用方可使用只提供 `open` 的旧服务。
   完整浏览区还要求 `viewing` 和 `viewLabel`，以同步选中行、悬浮提示和读屏文案。
   列表的只读操作和双向引用核对 `session/events` 和 `session/follow`，最终授权仍由面板检查。
+- 查看器让归档正文里的插件控件默认不可用。
+  只读、跳转到其他会话或另开新对话的控件可以在自身或祖先元素上加 `ARCHIVE_SAFE`（`data-archive-safe`），
+  标记覆盖整棵子树，包括移到插槽外层以外的卡片。
+  标记不能用于写入归档会话或启动其模型的控件。
+  需要右侧边栏的文件链接即使在标记区域内也保持不可用。
 - [列表快照](../src/scope.ts)只跟随当前 `sidebar.workspaces` 登记。
   `localRows` 面向普通区筛选，不提供可调用原生 API 的会话编号。
   仅需要原生会话的插件继续读取原生目录。窄栏或原生列表没有快照时，不应沿用上一个提供方的排除集。

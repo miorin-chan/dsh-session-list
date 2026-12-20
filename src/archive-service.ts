@@ -3,6 +3,12 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 export const ARCHIVE_VIEWER_SERVICE = 'miorinArchivedSessionViewer'
 export const ARCHIVE_READ = 'session/events'
 export const ARCHIVE_FOLLOW = 'session/follow'
+/**
+ * The viewer keeps plugin controls in an archived chat inert unless the element or an ancestor carries this
+ * attribute. A plugin sets it only on controls that neither write to the archived Session nor run its model:
+ * reading, navigating to another chat, or starting a new one.
+ */
+export const ARCHIVE_SAFE = 'data-archive-safe'
 
 interface Services { get(name: typeof ARCHIVE_VIEWER_SERVICE): unknown }
 interface ArchiveOpener { open(id: SessionId): boolean }
