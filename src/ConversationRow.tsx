@@ -40,7 +40,8 @@ export function ConversationRowItem({ row, source, selected, t, onReveal, onSear
     if (!button || item.targetId) return
     root.current?.focus({ preventScroll: true })
     const rect = root.current?.getBoundingClientRect()
-    setMenu({ anchor: button, x: x ?? rect?.left ?? 0, y: y ?? rect?.bottom ?? 0 })
+    const next = { anchor: button, x: x ?? rect?.left ?? 0, y: y ?? rect?.bottom ?? 0 }
+    setMenu(menu && Math.hypot(menu.x - next.x, menu.y - next.y) <= 4 ? undefined : next)
   }
   const { unit, n } = relativeTime(item.updatedAt, Date.now())
   const time = unit === 'now' ? t('time.now') : t(`time.${unit}`, { n })
@@ -110,7 +111,7 @@ export function ConversationRowItem({ row, source, selected, t, onReveal, onSear
         <div className={css.hoverPath}>{item.cwd}</div>
         <div className={css.hoverTime}>{item.label} · {item.description}</div>
       </div>} />}
-    {menu && <Menu {...menu} id={item.id} close={() => setMenu(undefined)}
+    {menu && <Menu key={`${menu.x}/${menu.y}`} {...menu} id={item.id} close={() => setMenu(undefined)}
       focusHeading={() => root.current?.focus({ preventScroll: true })} />}
   </>
 }
