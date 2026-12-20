@@ -61,6 +61,12 @@ export function createOrdinaryListScope() {
       const previous = snapshot
       if (next === previous || (next && previous && next.groupBy === previous.groupBy && next.archiveFilter === previous.archiveFilter
         && next.viewingArchiveId === previous.viewingArchiveId
+        && next.viewingOriginalId === previous.viewingOriginalId
+        && next.localRows?.length === previous.localRows?.length
+        && (!next.localRows || next.localRows.every((row, index) => {
+          const other = previous.localRows?.[index]
+          return row.id === other?.id && row.group === other.group && row.activity === other.activity && row.selected === other.selected
+        }))
         && next.excludedIds.size === previous.excludedIds.size
         && [...next.excludedIds].every(id => previous.excludedIds.has(id)))) return
       snapshot = next

@@ -28,7 +28,7 @@ import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { WorkspaceBrowserProps } from '@deepseek-ai/dsh-client-ui-workspace/client'
-import type { ArchivedFilter, GroupNode, SessionNode, SessionOrderBy, SessionRowState } from '@deepseek-ai/dsh-client-ui-workspace/src/client/tree.ts'
+import type { ArchivedFilter, SessionNode, SessionOrderBy, SessionRowState } from '@deepseek-ai/dsh-client-ui-workspace/src/client/tree.ts'
 import {
   currentRowSessionId, deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
   pinCurrentBlank, reconcileManualOrder, sessionMemberIds, sessionSearchIndex, UNGROUPED_KEY,
@@ -38,6 +38,12 @@ import type { SessionGroupBy } from '@deepseek-ai/dsh-client-ui-workspace/src/cl
 import css from '@deepseek-ai/dsh-client-ui-workspace/src/client/rows/WorkspaceBrowser.module.css'
 import { type archiveSource, displayRows, noSelection, visibleArchive } from './archive'
 import { ARCHIVE_FOLLOW, ARCHIVE_READ } from './archive-service'
+import type { ConversationCatalog } from './contract'
+import {
+  emptyCatalog, mixGroups, mixRows, mixSearch, projectConversations, type BrowserGroup, type BrowserRow, type Conversations,
+} from './conversations'
+import { ConversationRowItem } from './ConversationRow'
+import { hasSession } from './row-slots'
 import { excludeWatchedGroups, ordinaryCurrent, type OrdinaryListScopeSource } from './ordinary-list-scope'
 import { type ListSection, type SectionState } from './section'
 import {
@@ -52,6 +58,7 @@ export type BrowserProps = WorkspaceBrowserProps & {
   searchTimedOut: () => string
   ordinaryListScope: OrdinaryListScopeSource
   archive: ReturnType<typeof archiveSource>
+  catalog?: ConversationCatalog
   section: ListSection
   renderSectionSlot: WorkspaceBrowserProps['renderSlot']
 }
@@ -84,13 +91,13 @@ const SESSION_WATERMARK_BASE = 5
 const SESSION_WATERMARK_AUTO_MAX = 50
 
 /** Show the blank row plus the first `watermark` non-blank rows, in list order. */
-function watermarkRows(sessions: readonly SessionNode[], watermark: number): {
-  rows: readonly SessionNode[]
+function watermarkRows(sessions: readonly BrowserRow[], watermark: number): {
+  rows: readonly BrowserRow[]
   hiddenCount: number
 } {
   let count = 0
   const rows = sessions.filter((session) => {
-    if (session.blank) return true
+    if (!('item' in session) && session.blank) return true
     count += 1
     return count <= watermark
   })
@@ -102,19 +109,19 @@ function watermarkRows(sessions: readonly SessionNode[], watermark: number): {
  * child, awaits the user, carries an unread completion, or is current, and the reveal target at any position.
  */
 function requiredWatermark(
-  sessions: readonly SessionNode[],
-  current: SessionId | undefined,
-  revealSessionId: SessionId | undefined,
+  sessions: readonly BrowserRow[],
+  current: string | undefined,
+  revealSessionId: string | undefined,
 ): number {
   let index = 0
   let required = 0
   for (const session of sessions) {
-    if (session.blank) continue
+    if (!('item' in session) && session.blank) continue
     index += 1
-    const attention = index <= SESSION_WATERMARK_AUTO_MAX && (
-      session.running || session.runningSubagentCount > 0 || session.pendingInteraction !== undefined
-      || session.completed || session.id === current
-    )
+    const active = 'item' in session
+      ? session.item.state === 'running' || session.item.state === 'approval' || session.item.draft
+      : session.running || session.runningSubagentCount > 0 || session.pendingInteraction !== undefined || session.completed
+    const attention = index <= SESSION_WATERMARK_AUTO_MAX && (active || session.id === current)
     if (attention || session.id === revealSessionId) required = index
   }
   return required
@@ -244,10 +251,11 @@ interface DragState {
 /** Apply a visible drop to the complete account without removing hidden members. */
 function sessionDragOrder(
   order: readonly SessionId[],
-  rows: readonly SessionNode[],
+  rendered: readonly BrowserRow[],
   drag: DragState,
   over: NonNullable<DragState['over']>,
 ): SessionId[] | undefined {
+  const rows = rendered.filter((row): row is SessionNode => !('item' in row))
   const source = rows.find(row => row.id === drag.sessionId)
   const target = rows.find(row => row.id === over.id)
   if (source === undefined || target === undefined || source.blank
@@ -313,15 +321,17 @@ type SessionTreeProps = Pick<
   rowState: SessionRowState
   excluded: ReadonlySet<SessionId>
   watchDrag: SectionState['drag']
-  viewingArchiveId: SessionId | null
+  conversations: Conversations
+  saved?: Readonly<Record<string, readonly string[]>>
+  viewingNativeId: SessionId | null
   /** Switch the archived filter back to the default hide-archived view. */
   onLeaveArchivedOnly: () => void
   /** Open the rename dialog from a row title double-click. */
   onSessionRenameRequest: (sessionId: SessionNode['id'], currentTitle: string) => void
-  /** One search or archive target awaiting a single scroll into view. */
-  revealSessionId?: SessionId | undefined
+  /** A panel or search target awaiting a single scroll into view. */
+  revealSessionId?: string
   /** Acknowledge that the chosen Session row has been revealed. */
-  onSessionRevealed: (sessionId: SessionId) => void
+  onSessionRevealed: (sessionId: string) => void
 }
 
 /** The list-empty placeholder — a glyph over the text; the archived-only view names its filter and offers the way back. */
@@ -343,7 +353,7 @@ function EmptySessions({ rowState, onLeaveArchivedOnly, t }: Pick<SessionTreePro
 /** The scrolling session tree; unmounting drops the sessions subscription and the session watermarks. */
 function SessionTree({
   list, useSessionStatus, startSession, open, workspaces, ungroupedSessionIds,
-  rowState, excluded, watchDrag, viewingArchiveId, onLeaveArchivedOnly,
+  rowState, excluded, watchDrag, conversations, saved, viewingNativeId, onLeaveArchivedOnly,
   workspaceReady, animationResetKey, usePanelInfo, useSessionAccess, useWorkspaceAccess,
   onSessionRenameRequest,
   renderSlot, renderFactorySlot, useContextMenuOpener, useContextMenu,
@@ -355,10 +365,12 @@ function SessionTree({
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const statuses = useSessionStatus(s => s)
   const main = currentRowSessionId(list)
-  const current = viewingArchiveId ?? ordinaryCurrent(main, excluded, panelActive)
+  const nativeCurrent = viewingNativeId ?? ordinaryCurrent(main, excluded, panelActive)
+  const viewingId = conversations.current?.id ?? viewingNativeId
+  const current = viewingId ?? nativeCurrent
   const revealGroup = revealSessionId === undefined || !workspaceReady
     ? undefined
-    : owningGroupKey(workspaces, revealSessionId)
+    : conversations.current?.group ?? workspaces.find(workspace => workspace.sessionIds.some(id => id === revealSessionId))?.workspaceId ?? UNGROUPED_KEY
   const revealSession = useCallback((node: SessionNode): void => { onSessionRevealed(node.id) }, [onSessionRevealed])
   // Per-group raised watermarks; an absent key means the base watermark.
   const [storedWatermarks, setStoredWatermarks] = useState<Readonly<Record<string, number>>>({})
@@ -371,13 +383,12 @@ function SessionTree({
   const workspaceDropCommitted = useRef(false)
   const nativeDragActive = drag !== null || workspaceDrag !== null
   useNativeDragAcceptance(nativeDragActive)
-  const currentGroup = current === undefined || !workspaceReady
-    ? undefined
-    : owningGroupKey(workspaces, current)
+  const currentGroup = !workspaceReady ? undefined : conversations.current?.group
+    ?? (nativeCurrent === undefined ? undefined : owningGroupKey(workspaces, nativeCurrent))
   useEffect(() => {
-    if (viewingArchiveId || current === undefined || currentGroup === undefined || Object.hasOwn(groupExpansion, currentGroup)) return
+    if (viewingId || current === undefined || currentGroup === undefined || Object.hasOwn(groupExpansion, currentGroup)) return
     setGroupExpanded(currentGroup, true)
-  }, [current, currentGroup, setGroupExpanded, groupExpansion, viewingArchiveId])
+  }, [current, currentGroup, setGroupExpanded, groupExpansion, viewingId])
   const parents = useMemo(() => {
     if (!nestWorkspaces) return new Map<string, WorkspaceId | undefined>()
     const keysByPath = new Map(workspaces.map(workspace => [workspace.path, workspace.workspaceId]))
@@ -395,16 +406,16 @@ function SessionTree({
     return keys
   }, [currentGroup, parents])
   // A user can fold a temporarily opened branch. Never persist the automatic expansion.
-  const [folds, setFolds] = useState(() => ({ id: viewingArchiveId, keys: new Set<string>() }))
-  if (folds.id !== viewingArchiveId) setFolds({ id: viewingArchiveId, keys: new Set() })
+  const [folds, setFolds] = useState(() => ({ id: viewingId, keys: new Set<string>() }))
+  if (folds.id !== viewingId) setFolds({ id: viewingId, keys: new Set() })
   const expandedGroups = useMemo(() => {
     const ancestorKeys = new Set<string | undefined>(parents.values())
     return [...workspaces.map(workspace => workspace.workspaceId), UNGROUPED_KEY]
       .filter(key => {
-        if (viewingArchiveId && (key === currentGroup || currentAncestors.has(key)) && !folds.keys.has(key)) return true
+        if (viewingId && (key === currentGroup || currentAncestors.has(key)) && !folds.keys.has(key)) return true
         return groupExpansion[key] ?? ancestorKeys.has(key)
       })
-  }, [groupExpansion, parents, workspaces, currentGroup, currentAncestors, viewingArchiveId, folds])
+  }, [groupExpansion, parents, workspaces, currentGroup, currentAncestors, viewingId, folds])
   const groups = useMemo(() => {
     const nativeGroups = deriveGroups(list, workspaces, rowState, statuses, {
       expandedGroups,
@@ -413,21 +424,21 @@ function SessionTree({
     // Filter rendered groups before calculating watermarks. Keep the complete
     // accounts for normal reordering so unpinning restores the saved position.
     const groups = excludeWatchedGroups(nativeGroups, workspaces, excluded, main)
-    return groups.map(group => group.containsCurrent === (group.key === currentGroup)
+    return mixGroups(groups, conversations, expandedGroups, saved).map(group => group.containsCurrent === (group.key === currentGroup)
       ? group : { ...group, containsCurrent: group.key === currentGroup })
-  }, [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds, excluded, main, currentGroup])
+  }, [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds, excluded, main, currentGroup, conversations, saved])
   useEffect(() => {
-    if (viewingArchiveId) return
+    if (viewingId) return
     for (let key = revealGroup; key !== undefined; key = parents.get(key)) {
       if (groupExpansion[key] === false || (key === revealGroup && groupExpansion[key] !== true)) {
         setGroupExpanded(key, true)
       }
     }
-  }, [groupExpansion, parents, revealGroup, setGroupExpanded, viewingArchiveId])
+  }, [groupExpansion, parents, revealGroup, setGroupExpanded, viewingId])
   const baselines = new Map(groups.map(group => [group.key, Math.max(SESSION_WATERMARK_BASE, requiredWatermark(
-    group.sessions,
+    group.rows,
     current,
-    viewingArchiveId ?? (group.key === revealGroup ? revealSessionId : undefined),
+    viewingId ?? (group.key === revealGroup ? revealSessionId : undefined),
   ))]))
   const foldedKeys = new Set(groups.filter(group => !group.expanded).map(group => group.key))
   const underFoldedAncestor = (key: string): boolean => {
@@ -440,7 +451,7 @@ function SessionTree({
   const requiredWatermarks = new Map([...baselines].filter(([key]) => !underFoldedAncestor(key)))
   const sessionWatermarks = raiseWatermarks(storedWatermarks, requiredWatermarks)
   // Raising during render keeps the watermark monotonic without committing a lower frame first.
-  if (!viewingArchiveId && sessionWatermarks !== storedWatermarks) {
+  if (!viewingId && sessionWatermarks !== storedWatermarks) {
     setStoredWatermarks(marks => raiseWatermarks(marks, requiredWatermarks))
   }
   const dropWatermarks = (drop: (key: string) => boolean): void => {
@@ -466,7 +477,7 @@ function SessionTree({
       ? ungroupedSessionIds
       : workspaces.find(workspace => workspace.workspaceId === activeDrag.accountKey)?.sessionIds
     if (accountSessionIds === undefined) return
-    const renderedSessions = watermarkRows(group.sessions, sessionWatermarks[group.key] ?? SESSION_WATERMARK_BASE).rows
+    const renderedSessions = watermarkRows(group.rows, sessionWatermarks[group.key] ?? SESSION_WATERMARK_BASE).rows
     const nextOrder = sessionDragOrder(accountSessionIds, renderedSessions, activeDrag, over)
     if (nextOrder !== undefined) setSessionOrder(activeDrag.accountKey, nextOrder)
   }
@@ -494,7 +505,7 @@ function SessionTree({
   }
   const childrenByParent = useMemo(() => {
     const rendered = new Set(groups.map(group => group.key))
-    const children = new Map<string | undefined, GroupNode[]>()
+    const children = new Map<string | undefined, BrowserGroup[]>()
     for (const group of groups) {
       // The archived-only view drops empty groups, so an ancestor may be
       // absent; nest under the nearest rendered one.
@@ -513,13 +524,13 @@ function SessionTree({
 
   const empty = groups.length === 0 && excluded.size === 0
   const rowKeys: string[] = empty ? ['empty'] : []
-  const renderGroup = (group: GroupNode, depth: number): ReactNode => {
+  const renderGroup = (group: BrowserGroup, depth: number): ReactNode => {
     const workspaceId = group.workspaceId
     const children = childrenByParent.get(group.key) ?? []
     const compatibleDrag = workspaceDrag !== null && parents.get(workspaceDrag.workspaceId) === parents.get(group.key)
     const watermark = sessionWatermarks[group.key] ?? SESSION_WATERMARK_BASE
-    const collapsed = watermarkRows(group.sessions, baselines.get(group.key) ?? SESSION_WATERMARK_BASE)
-    const visible = watermarkRows(group.sessions, watermark)
+    const collapsed = watermarkRows(group.rows, baselines.get(group.key) ?? SESSION_WATERMARK_BASE)
+    const visible = watermarkRows(group.rows, watermark)
     const sessionsExpanded = visible.hiddenCount === 0
     rowKeys.push(`workspace:${group.key}`)
     const childRows = group.expanded ? children.map(child => renderGroup(child, depth + 1)) : []
@@ -605,7 +616,7 @@ function SessionTree({
           t={t}
           onToggle={() => {
             if (group.expanded) dropWatermarks(key => withinGroup(key, group.key))
-            if (viewingArchiveId && group.expanded) setFolds({ id: viewingArchiveId, keys: new Set(folds.keys).add(group.key) })
+            if (viewingId && group.expanded) setFolds({ id: viewingId, keys: new Set(folds.keys).add(group.key) })
             setGroupExpanded(group.key, !group.expanded)
           }}
           onCreate={(workspaceId) => {
@@ -620,6 +631,8 @@ function SessionTree({
           </div>
         )}
         {sessions.map((node) => {
+          if ('item' in node) return <ConversationRowItem key={node.id} row={node} source={conversations.source}
+            selected={node.id === current} t={t} onReveal={node.id === revealSessionId ? onSessionRevealed : undefined} />
           // Session drag never leaves its browser-local account, and pinned
           // rows reorder only within their leading pinned block.
           const sameGroupDrag = drag !== null && drag.accountKey === group.key
@@ -657,7 +670,7 @@ function SessionTree({
             <Row
               key={node.id}
               node={node}
-              currentId={current}
+              currentId={conversations.current ? undefined : nativeCurrent}
               now={now}
               onOpen={open}
               onRenameRequest={onSessionRenameRequest}
@@ -725,7 +738,7 @@ function SessionTree({
 /** The flat "In one list" body: every session is one draggable top-level row. */
 function FlatList({
   list, sessionIds, rowState, excluded, watchDrag, onLeaveArchivedOnly, useSessionStatus, useSessionAccess, open, onSessionRenameRequest,
-  usePanelInfo, setSessionOrder, workspaceReady, animationResetKey, viewingArchiveId,
+  usePanelInfo, setSessionOrder, workspaceReady, animationResetKey, viewingNativeId, conversations, saved,
   revealSessionId, onSessionRevealed, renderSlot, renderFactorySlot, useContextMenuOpener, useContextMenu, home, t,
 }: Pick<
   SessionTreeProps,
@@ -744,7 +757,7 @@ function FlatList({
   | 'rowState'
   | 'excluded'
   | 'watchDrag'
-  | 'viewingArchiveId'
+  | 'viewingNativeId' | 'conversations' | 'saved'
   | 'onLeaveArchivedOnly'
   | 'home'
   | 't'
@@ -756,13 +769,14 @@ function FlatList({
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const statuses = useSessionStatus(s => s)
   const rows = useMemo(
-    () => deriveFlat(list, sessionIds, rowState, statuses).filter(row => !excluded.has(row.id)),
-    [list, sessionIds, rowState, statuses, excluded],
+    () => mixRows(deriveFlat(list, sessionIds, rowState, statuses).filter(row => !excluded.has(row.id)),
+      conversations.rows, saved?.[FLAT_SESSION_ORDER_KEY]),
+    [list, sessionIds, rowState, statuses, excluded, conversations, saved],
   )
   const [drag, setDrag] = useState<DragState | null>(null)
   const dropCommitted = useRef(false)
   useNativeDragAcceptance(drag !== null)
-  const currentId = viewingArchiveId ?? ordinaryCurrent(currentRowSessionId(list), excluded, panelActive)
+  const currentId = conversations.current ? undefined : viewingNativeId ?? ordinaryCurrent(currentRowSessionId(list), excluded, panelActive)
   const commitDrag = (activeDrag: DragState, over: NonNullable<DragState['over']>): void => {
     if (dropCommitted.current) return
     dropCommitted.current = true
@@ -786,6 +800,8 @@ function FlatList({
           <EmptySessions rowState={rowState} onLeaveArchivedOnly={onLeaveArchivedOnly} t={t} />
         )}
         {rows.map((node) => {
+          if ('item' in node) return <ConversationRowItem key={node.id} row={node} source={conversations.source}
+            selected={node.id === conversations.current?.id} t={t} onReveal={node.id === revealSessionId ? onSessionRevealed : undefined} />
           const active = drag !== null && drag.pinned === node.pinned
           const normalizeHalf = (half: 'before' | 'after'): 'before' | 'after' =>
             node.blank ? 'after' : half
@@ -854,10 +870,12 @@ function SearchResults({
   usePanelInfo,
   useSessionAccess,
   t,
-  searchTimedOut, viewingArchiveId,
+  searchTimedOut, viewingNativeId, conversations, onSearchPick,
 }: Pick<BrowserProps, 'useSessions' | 'useSessionStatus' | 'open' | 't' | 'usePanelInfo' | 'useSessionAccess'
   | 'searchSessions' | 'searchHistory' | 'searchTimedOut'> & {
-  viewingArchiveId: SessionId | null
+  viewingNativeId: SessionId | null
+  conversations: Conversations
+  onSearchPick: () => void
   workspaces: readonly WorkspaceView[]
   archivedSessionIds: readonly SessionNode['id'][]
   /** Search matches follow the archived filter selected for the list. */
@@ -895,7 +913,7 @@ function SearchResults({
     setBuilt({ list, workspaces, archivedSessionIds, archivedFilter, index })
   }
   const results = useMemo(
-    () => deriveSearchResults(
+    () => mixSearch(deriveSearchResults(
       list,
       workspaces,
       query,
@@ -905,17 +923,19 @@ function SearchResults({
       mergeSearchPages(lanes),
       resultLimit,
       index,
-    ),
-    [list, workspaces, query, archivedSessionIds, archivedFilter, statuses, lanes, resultLimit, index],
+    ), conversations.rows, list, query, resultLimit),
+    [list, workspaces, query, archivedSessionIds, archivedFilter, statuses, lanes, resultLimit, index, conversations],
   )
   const { pending, timedOut, noMatches } = searchFeedback(lanes, results.items.length)
-  const currentId = viewingArchiveId ?? (panelActive ? undefined : currentRowSessionId(list))
+  const currentId = conversations.current ? undefined : viewingNativeId ?? (panelActive ? undefined : currentRowSessionId(list))
 
   return (
     <div className={clsx(css.treeBody, css.wide)}>
       <div className={css.list}>
         <div className={css.searchTree} role="tree" aria-label={t('search.results.aria')}>
           {results.items.map(result => {
+            if ('item' in result) return <ConversationRowItem key={result.id} row={result} source={conversations.source}
+              selected={result.id === conversations.current?.id} t={t} onSearchPick={onSearchPick} />
             const Row = result.archived ? ArchivedRow : SearchResultItem
             return <Row key={result.id} result={result} currentId={currentId} onOpen={open}
               onUnarchive={onUnarchive} useSessionAccess={useSessionAccess} t={t} />
@@ -982,9 +1002,10 @@ export function WorkspaceBrowser({
   requestSearch,
   requestAddWorkspace,
   closeAddWorkspace,
-  renderSlot, renderSectionSlot, renderFactorySlot, useContextMenuOpener, useContextMenu,
-  t, section, searchTimedOut, ordinaryListScope, archive,
+  renderSlot: renderOrdinary, renderSectionSlot: renderSection, renderFactorySlot, useContextMenuOpener, useContextMenu,
+  t, section, searchTimedOut, ordinaryListScope, archive, catalog = emptyCatalog,
 }: BrowserProps) {
+  const snapshot = useSyncExternalStore(catalog.subscribe, catalog.getSnapshot)
   const viewer = useSyncExternalStore(archive.subscribe, archive.getSnapshot)
   const viewing = viewer?.viewing ?? noSelection
   const selection = useSyncExternalStore(viewing.subscribe, viewing.getSnapshot)
@@ -1046,6 +1067,23 @@ export function WorkspaceBrowser({
     () => ({ ...orderState, archivedFilter }),
     [orderState, archivedFilter],
   )
+  const conversations = useMemo(() => projectConversations(catalog, snapshot, list, workspaces, rowState),
+    [catalog, snapshot, list, workspaces, rowState])
+  const [renderSlot, renderSectionSlot] = useMemo(() => {
+    function withDestination(render: BrowserProps['renderSlot']): BrowserProps['renderSlot'] {
+      if (!conversations.targets.size) return render
+      return (name, owner, options) => {
+        const content = render(name, owner, options)
+        return name === 'sidebar.session.row.trailing' && hasSession(owner) && conversations.targets.has(owner.sessionId)
+          ? <><small data-acp-destination="">DSH</small>{content}</> : content
+      }
+    }
+    return [withDestination(renderOrdinary), withDestination(renderSection)] as const
+  }, [renderOrdinary, renderSection, conversations.targets])
+  const viewingOriginalId = conversations.original && (archivedFilter === 'show'
+    || archivedSessionIds.includes(conversations.original) === (archivedFilter === 'only')) ? conversations.original : undefined
+  const viewingNativeId = viewingArchiveId ?? viewingOriginalId ?? null
+  const viewingId = conversations.current?.id ?? viewingNativeId
   const display = useMemo(() => displayRows(list, rowState, viewingArchiveId), [list, rowState, viewingArchiveId])
   const flatMemberIds = useMemo(() => sessionMemberIds(list), [list])
   const orderedWorkspaces = useMemo(() => workspaces.map((workspace) => {
@@ -1162,14 +1200,15 @@ export function WorkspaceBrowser({
   const top = section.useSection({
     enabled: wide && archivedFilter !== 'only' && normalizedQuery === '',
     browserRef, searchRoot, wsPlusRef, list, rowState, workspaces, home, t,
-    currentId: panelActive || viewingArchiveId ? undefined : mainSessionId,
+    currentId: viewingNativeId ?? (panelActive || conversations.current ? undefined : mainSessionId),
     open: guardedOpen, requestSessionRename, renderSlot: renderSectionSlot, renderFactorySlot,
     useContextMenuOpener, useContextMenu, useSessionAccess, useSessions, useSessionStatus,
   })
   const { excluded, drag: watchDrag } = top
   useLayoutEffect(() => {
-    ordinaryListScope.publish(wide ? { excludedIds: excluded, archiveFilter: archivedFilter, viewingArchiveId, groupBy } : undefined)
-  }, [ordinaryListScope, wide, excluded, archivedFilter, viewingArchiveId, groupBy])
+    ordinaryListScope.publish(wide ? { excludedIds: excluded, archiveFilter: archivedFilter, viewingArchiveId, groupBy,
+      viewingOriginalId, localRows: conversations.scope } : undefined)
+  }, [ordinaryListScope, wide, excluded, archivedFilter, viewingArchiveId, groupBy, viewingOriginalId, conversations])
   useLayoutEffect(() => () => ordinaryListScope.publish(undefined), [ordinaryListScope])
   const searchInput = useRef<HTMLInputElement | null>(null)
   // The list area is this section's own vertical scroller; the sidebar hands wheel
@@ -1185,26 +1224,29 @@ export function WorkspaceBrowser({
 
   // Wait for the ordinary-list scope and its filters to settle. An acknowledged reveal
   // stays cleared through status updates. The host row scrolls without moving focus.
-  const revealArchive = wide && workspaceReady && normalizedQuery === '' ? viewingArchiveId : null
-  const [pendingArchive, setPendingArchive] = useState<SessionId | null>(null)
+  const panelTarget = wide && workspaceReady && normalizedQuery === '' ? viewingId : null
+  const [pendingPanel, setPendingPanel] = useState<string | null>(null)
   useEffect(() => {
-    setPendingArchive(null)
-    if (!revealArchive) return
-    const frame = requestAnimationFrame(() => setPendingArchive(revealArchive))
+    setPendingPanel(null)
+    if (!panelTarget) return
+    const frame = requestAnimationFrame(() => setPendingPanel(panelTarget))
     return () => { cancelAnimationFrame(frame) }
-  }, [revealArchive, groupBy])
-  const reveal = viewingArchiveId === null ? revealSessionId
-    : revealArchive && pendingArchive === revealArchive ? revealArchive : undefined
+  }, [panelTarget, groupBy])
+  const reveal = viewingId === null ? revealSessionId
+    : panelTarget && pendingPanel === panelTarget ? panelTarget : undefined
 
-  const openSearchResult = (sessionId: SessionId): void => {
-    if (!guardedOpen(sessionId)) return
-    setRevealSessionId(archivedSessionIds.includes(sessionId) || top.includes(sessionId) ? undefined : sessionId)
+  const closeSearch = () => {
     setQuery('')
     changeSearchExpanded(false)
   }
-  const acknowledgeSessionReveal = useCallback((sessionId: SessionId): void => {
+  const openSearchResult = (sessionId: SessionId): void => {
+    if (!guardedOpen(sessionId)) return
+    setRevealSessionId(archivedSessionIds.includes(sessionId) || top.includes(sessionId) ? undefined : sessionId)
+    closeSearch()
+  }
+  const acknowledgeSessionReveal = useCallback((sessionId: string): void => {
     setRevealSessionId(current => current === sessionId ? undefined : current)
-    setPendingArchive(current => current === sessionId ? null : current)
+    setPendingPanel(current => current === sessionId ? null : current)
   }, [])
   useEffect(() => {
     if (normalizedQuery !== '') setRevealSessionId(undefined)
@@ -1262,8 +1304,10 @@ export function WorkspaceBrowser({
   // Both ordinary views use the same projected rows, open action and one-shot reveal.
   // Search continues to use the full catalog and the user's actual filter.
   const ordinaryProps = {
-    list: display.list, rowState: display.rowState, viewingArchiveId, excluded, watchDrag,
-    workspaceReady, animationResetKey: `${groupBy}/${orderBy}/${archivedFilter}`,
+    list: display.list, rowState: display.rowState, viewingNativeId, conversations, excluded, watchDrag,
+    saved: orderBy === 'manual' ? sessionOrderByAccount : undefined,
+    // A takeover exchanges two representations of one row. Skip AnimatedRows' inert exit copy here.
+    workspaceReady, animationResetKey: JSON.stringify([groupBy, orderBy, archivedFilter, [...conversations.targets].sort()]),
     useSessionAccess, useSessionStatus, usePanelInfo, useContextMenu, useContextMenuOpener,
     renderSlot, renderFactorySlot, home, t, open: guardedOpen, onLeaveArchivedOnly: leaveArchivedOnly,
     onSessionRenameRequest: requestSessionRename, setSessionOrder: saveSessionOrder,
@@ -1418,7 +1462,9 @@ export function WorkspaceBrowser({
                 resultLimit={searchResultLimit}
                 t={t}
                 searchTimedOut={searchTimedOut}
-                viewingArchiveId={viewingArchiveId}
+                viewingNativeId={viewingNativeId}
+                conversations={conversations}
+                onSearchPick={closeSearch}
               />
             )
             : groupBy === 'flat'

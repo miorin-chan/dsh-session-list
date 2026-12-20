@@ -7,14 +7,15 @@
 
 ## 工作区中的使用方
 
-按 DSH `0.3.0-rc.4` 核对的 69 个插件目录中，2 个使用完整浏览区，9 个直接使用无界面子入口，2 个通过原生扩展协作。
+面向 DSH `0.3.0-rc.4`，下表中 3 个插件使用完整浏览区，9 个直接使用无界面子入口，2 个通过原生扩展协作。
 表中的插件名省去 `@miorin/dsh-`，子入口省去 `@miorin/dsh-session-list/`。
 
 | 插件 | 入口 | 复用范围与保留的行为 |
 | --- | --- | --- |
 | 常驻会话 `watched-sessions` | 主入口、`catalog`、`attention`、`drafts`、`preferences` | 顶部常驻区和普通列表共用活动判定及切换顺序。常驻顺序、拖拽、计时、默认视图仍由插件管理。 |
 | 查看归档会话 `archived-session-viewer` | 主入口、`archive`、`catalog` | 单独启用时提供列表。同时启用常驻时交出列表，继续提供只读面板和最终权限检查。 |
-| 会话列表视图 `session-list-toggle` | `scope`、`catalog`、`attention`、`drafts`、`preferences` | 从当前列表取得排除集和归档目标。独立管理普通行的计数、三态视图和分页。 |
+| ACP `acp-agents` | 主入口 | 提供本地对话摘要、选择与操作。接管完成后转向原生目标并保留原件入口。 |
+| 会话列表视图 `session-list-toggle` | `scope`、`catalog`、`attention`、`drafts`、`preferences` | 从当前列表取得排除集、归档目标、ACP 行归组与活动标志。独立管理普通行的计数、三态视图和分页。 |
 | 工作区切换 `workspace-switcher` | `catalog`、`attention`、`search`、`archive` | 弹窗沿用自己的分组、排序和快捷键。正文和旧标题并行搜索，归档只在面板接手后关闭弹窗。 |
 | 引用到新对话 `session-mention` | `catalog`、`archive` | 归档的正反向链接都跟随读取及订阅授权。手动引用普通草稿的规则不变。 |
 | 合起侧栏会话状态 `collapsed-sidebar-status` | `catalog`、`attention`、`preferences` | 按完整目录单次统计。子代理活动归入父会话，常驻摘要独立，隐藏某组后仍可归入下一组。 |
@@ -50,7 +51,8 @@ if (archived.has(id) && isListedSession(sessions.byId[id]) && requestArchive(ctx
   完整浏览区还要求 `viewing` 和 `viewLabel`，以同步选中行、悬浮提示和读屏文案。
   列表的只读操作和双向引用核对 `session/events` 和 `session/follow`，最终授权仍由面板检查。
 - [列表快照](../src/scope.ts)只跟随当前 `sidebar.workspaces` 登记。
-  窄栏或原生列表没有快照时，不应沿用上一个提供方的排除集。
+  `localRows` 面向普通区筛选，不提供可调用原生 API 的会话编号。
+  仅需要原生会话的插件继续读取原生目录。窄栏或原生列表没有快照时，不应沿用上一个提供方的排除集。
   [设备偏好](../src/preferences.ts)保留两个既有的 v1 键和三态视图的轮换顺序，不保存当前列表状态。
 - [搜索](../src/sidebar-search.ts)把侧栏的 `default`、`show`、`only` 分别映射到 `unarchived`、`all`、`archived`。
   旧标题不可用时保留本地与正文结果。

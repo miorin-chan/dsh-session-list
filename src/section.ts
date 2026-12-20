@@ -1,6 +1,7 @@
 import type { HTMLAttributes, ReactNode, RefObject } from 'react'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type { WorkspaceBrowserProps } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { SessionRowState } from '@deepseek-ai/dsh-client-ui-workspace/src/client/tree.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'

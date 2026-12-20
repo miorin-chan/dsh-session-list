@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { ChildrenDecl, PropsRenderSlots, SlotMap, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionRowScheduleOwnerProps, WorkspaceBrowserProps } from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type { SessionListOptions } from './contract'
 
 // @deepseek-ai/dsh-client-ui-workspace 0.3.0-rc.4, src/client/index.ts (apply)
 // and src/client/rows/Rows.tsx (SessionNodeItem, SessionHoverContent).
@@ -13,7 +14,7 @@ const ACTION = 'sidebar.workspaces.session.row.action'
 const SOURCES = [LEADING, TRAILING, HOVER, ACTION] as const
 const WORKSPACE_LABEL = 'dsh-session-workspace-label.flat-workspace'
 
-type Role = 'archive' | 'watched'
+type Role = SessionListOptions['role']
 type Source = typeof SOURCES[number]
 type RowName<R extends Role = Role, K extends Source = Source> = `dsh-session-list.${R}.${K}`
 type PrivateSlots = { [K in Source as RowName<Role, K>]: SlotMap[K] }
@@ -151,7 +152,7 @@ function isSource(name: string): name is Source {
   return SOURCES.some(source => source === name)
 }
 
-function hasSession(owner: unknown): owner is SessionRowScheduleOwnerProps {
+export function hasSession(owner: unknown): owner is SessionRowScheduleOwnerProps {
   return !!owner && typeof owner === 'object' && 'sessionId' in owner && typeof owner.sessionId === 'string'
 }
 
@@ -168,7 +169,7 @@ export function rowRenderer(
 }
 
 function outlets(source: Source) {
-  return `:is([data-slot="${rowName('archive', source)}"], [data-slot="${rowName('watched', source)}"])`
+  return `:is([data-slot="${rowName('archive', source)}"], [data-slot="${rowName('watched', source)}"], [data-slot="${rowName('acp', source)}"])`
 }
 
 // The host's PinSessionRowButton and the bundled SessionNodeItem use different

@@ -130,18 +130,30 @@ export function fixture() {
     open(id) { archiveOpens.push(id); viewing.set(id); return true },
   }
   const top = { excluded: new Set(['watched']), includes: id => id === 'watched' }
+  const localOpens: unknown[] = []
+  const catalog = {
+    ...source({ items: [] }),
+    open(id, original) {
+      const item = catalog.getSnapshot().items.find(item => item.id === id)
+      if (!item || !!item.targetId !== original) return false
+      localOpens.push([id, original])
+      catalog.set({ ...catalog.getSnapshot(), currentId: id })
+      return true
+    },
+    Menu: ({ id, close }) => createElement('local-menu', { id, close }),
+  }
   function mount(role) {
     const library = loadList()
     return library.mountSessionList(ctx, {
       role, styles, searchTimedOut: () => 'Timeout',
-      ...(role === 'archive' ? { viewer } : {
+      ...(role === 'archive' ? { viewer } : role === 'acp' ? { catalog } : {
         section: { useSection: () => top },
         mountMenu() { menus++; return () => { menus-- } },
       }),
     })
   }
   return {
-    slots, ctx, host, store, hooks, mount, shell, viewing, viewer, top, actions, nativeOpens, archiveOpens, failed,
+    slots, ctx, host, store, hooks, mount, shell, viewing, viewer, top, actions, nativeOpens, archiveOpens, failed, catalog, localOpens,
     winner: () => slots.entriesOfSlot(BROWSER)[0], menus: () => menus,
   }
 }
@@ -170,27 +182,31 @@ export function browserProps(f, groupBy = 'workspace-tree', filter = 'default') 
   const writes: unknown[] = []
   const restores: string[] = []
   const statuses = new Map()
+  const accessChecks: string[] = []
   const denied = new Set<string>()
   const render = () => {
     const winner = f.winner()
     const { hooks, ...injected } = winner.inject()
+    // The host publishes a fresh outer snapshot on a list update, stable across hook reads.
+    const snapshot = { ...sessions }
     return createElement(winner.component, {
       ...injected, wide: true, useHostInfo: select => select({}), useShortcuts: select => select([]),
       useWorkspaceShortcuts: select => select({ searchRequest: 0, addRequested: false }),
       useWorkspaces: select => select(workspaces), usePanelInfo: select => select({ activePanelId: f.viewing.getSnapshot() && 'archive' }),
-      useSessions: select => select(sessions), useDirectoryFlow: select => select(false), useStore: select => select(stored),
+      useSessions: select => select(snapshot), useDirectoryFlow: select => select(false), useStore: select => select(stored),
       useContextMenu: () => ({ getTriggerProps: (_target, props) => props }), useContextMenuOpener: select => select(null),
-      useSessionAccess: (id, action) => !denied.has(`${id}/${action}`),
+      useSessionAccess: (id, action) => { accessChecks.push(id); return !denied.has(`${id}/${action}`) },
       useWorkspaceAccess: () => true, useSessionStatus: select => select(statuses),
       useSectionScroller: () => ({}), useWorkspaceActionRequest: select => select(null),
       actions: {
         retainAccountKeys() {}, setGroupExpanded(key, expanded) { writes.push([key, expanded]); stored.groupExpansion[key] = expanded },
         setArchivedFilter: value => writes.push(value), syncSessionOrders: value => writes.push(value),
+        setSessionOrder: (...args) => writes.push(args),
       },
       unarchiveSession: async id => { restores.push(id) },
       renderSlot: (name, owner) => createElement('extension', { name, id: owner.sessionId }),
       renderFactorySlot: () => null, t: key => key,
     })
   }
-  return { render, stored, workspaces, sessions, writes, restores, statuses, ordinary, denied }
+  return { render, stored, workspaces, sessions, writes, restores, statuses, ordinary, denied, accessChecks }
 }

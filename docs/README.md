@@ -6,32 +6,35 @@
 
 ## 如何接管和归还列表
 
-常驻和归档分别打包，独立安装的插件可以使用不同的模块实例。
-两者只通过宿主插槽和归档服务协调。
+常驻、归档和 ACP 分别打包，独立安装的插件可以使用不同的模块实例。
+三者通过宿主插槽和归档服务协调。
 [挂载入口](../src/mount.tsx)从 `slots.entries('sidebar.workspaces')` 取出优先级为 0 的原生登记，
 核对 `workspace` 语言空间、目录选择入口、`dsh.workspace.view.v5` 视图状态、操作和选择器。
 复用原生状态与命令后，分组、手动排序和归档筛选在切换时继续生效。
 
 `mountSessionList(ctx, options)` 返回清理函数。
-两个调用方都传入内联样式和按当前语言读取的 `searchTimedOut()`。
-[选项类型](../src/contract.ts)还按提供方区分两组参数。
+每个调用方都传入内联样式和按当前语言读取的 `searchTimedOut()`。
+[选项类型](../src/contract.ts)还按提供方区分三组参数。
 
 | 提供方 | 输入 | 自己负责的状态 |
 | --- | --- | --- |
 | `watched`，优先级 −2 | `section` 和 `mountMenu` | 常驻编号和顺序、视图、草稿判据、拖拽、焦点与计时。 |
 | `archive`，优先级 −1 | `viewer` | 只读主面板、权限检查、会话引用以及加载和重试。 |
+| `acp`，优先级 −0.5 | `catalog` | 对话摘要、当前选择、原件、接管确认、打开与菜单操作。 |
 
-原生登记持续存在。两个插件按优先级和私有子插槽声明识别对方，只有宿主选中的登记渲染组件。
+原生登记持续存在。各插件按优先级和私有子插槽声明互相识别，只有宿主选中的登记渲染组件。
 原生登记更换时重新绑定。其他插件已优先占用浏览区或宿主接口不兼容时，撤回共享列表和附属菜单。
 部分挂载失败会释放已经登记的资源，等新的宿主登记到来再试，避免自己的撤销通知触发无限重试。
+旧版常驻和归档遇到未识别的负优先级会自行撤回列表。
+请同步更新这两个插件以保留常驻分区和配套扩展。
 
 ## 数据边界
 
 1. [顶部分区](../src/section.ts)在同一提供方内使用固定的 `useSection`。
    常驻分区传回内容、普通列表排除集、拖拽事件和搜索结果归属。
-   归档单用空分区。
+   归档和 ACP 单用空分区。
 2. [归档服务](../src/archive.ts)由面板提供。
-   归档列表直接持有该对象，常驻列表通过 Cordis 跟踪 `miorinArchivedSessionViewer`，在点击时重新查找。
+   归档列表直接持有该对象，其他列表通过 Cordis 跟踪 `miorinArchivedSessionViewer`，在点击时重新查找。
    `open(id)` 同步返回是否接手，`viewing` 发布正在查看的编号或 `null`，`viewLabel()` 提供只读查看提示。
    归档行核对 `session/events` 和 `session/follow` 后，在原生悬浮卡片和读屏描述中使用同一提示。
    最终访问权限由面板再次检查。
@@ -43,8 +46,28 @@
    其他插件从 `slots.entriesOfSlot('sidebar.workspaces')[0]` 获取当前登记，通过 `inject()` 读取 `ordinaryListScope`。
    [订阅函数](../src/scope.ts)只跟随当前生效项，交接时释放旧订阅。
    快照包含 `excludedIds`、`archiveFilter`、`viewingArchiveId` 和 `groupBy`。
-   旧版可以缺少后两项。分组变化也会更新快照。
-   折叠成窄栏或卸载时清空快照。
+   可选 `localRows` 每项仅含本地行键、组键、活动和选中标志，`viewingOriginalId` 指向回看原件时可见的真实目标。
+   分组变化也会更新快照。折叠成窄栏或卸载时清空快照。
+
+## 混合目录
+
+ACP 提供方通过自己的 `inject().catalog` 暴露 `ConversationCatalog`。
+其他提供方监听整个 `sidebar.workspaces` 登记集合，即使 ACP 的浏览区未胜出，也能订阅该目录。
+停用 ACP 会释放订阅，换掉正在显示的浏览区则重新读取同一份目录。
+目录只发布摘要和当前面板的选择，`open` 和 `Menu` 继续由 ACP 插件持有。
+
+[行合并](../src/conversations.ts)在宿主完成原生成员筛选和排序后执行。
+`acp:` 开头的键只用于渲染，遇到真实编号冲突时继续加前缀。
+普通视图在计算分页前合并，搜索按相同的本地匹配规则重新排列候选项，再接回原生正文与旧标题的独有命中。
+[本地行](../src/ConversationRow.tsx)沿用原生样式和键盘手势，不调用原生权限 Hook、行插槽、拖动和会话命令。
+原生拖动的保存参数和常驻区的输入仍来自原生目录。
+搜索本身只向宿主提交查询词和原筛选。
+
+只有 ACP 确认接管完成后才传递 `targetId`。
+先用未过滤的原生目录消除重复，再按真实目标的权限和视图规则展示。
+若原生行先到，确认前两个独立身份都可能短时出现。
+双方都到达后重置行切换动画，避免淡出的原件副本与目标重叠。
+对已归档或不适合单列的目标，不允许把原件重新插入普通列表来绕过筛选。
 
 ## 行内扩展和搜索
 
@@ -71,7 +94,7 @@
 使用方随包保留[共享库](../LICENSE)、[DeepSeek](../LICENSE.deepseek-harness)和 [clsx](../LICENSE.clsx)的许可。
 
 直接使用方在 `devDependencies` 中指定 `"@miorin/dsh-session-list": "link:../../packages/dsh-session-list"`。
-两个浏览区构建时内联 TypeScript 和 CSS，保留宿主提供的 React 与原生基础控件。
+三个浏览区构建时内联 TypeScript 和 CSS，保留宿主提供的 React 与原生基础控件。
 其他使用方只内联所需逻辑。共享库在内存中检查完整浏览区与各子入口的构建输出。
 修改它之后，需要重新构建用到相应入口的插件。
 独立源码检出需要相同的相对目录布局。
@@ -83,7 +106,7 @@ pnpm --dir packages/dsh-session-list install --frozen-lockfile
 pnpm --dir packages/dsh-header-badge install --frozen-lockfile
 pnpm --dir packages/repo-atelier install --frozen-lockfile
 npm --prefix packages/dsh-session-list run check
-for plugin in dsh-watched-sessions dsh-archived-session-viewer dsh-session-list-toggle \
+for plugin in dsh-watched-sessions dsh-archived-session-viewer dsh-acp-agents dsh-session-list-toggle \
   dsh-workspace-switcher dsh-session-mention dsh-session-title-history dsh-workspace-title-badge \
   dsh-collapsed-sidebar-status dsh-repo-atelier dsh-model-presets dsh-atlas-profile \
   dsh-session-draft dsh-session-workspace-label; do
@@ -98,7 +121,10 @@ npm --prefix packages/dsh-session-list run test:clients
 
 `test:clients` 要求预先构建常驻、归档、切换、引用、草稿、副标题、
 标题历史与标题标签八份客户端，并准备好列表视图的源码依赖。
-[交接测试](../test/clients.mts)使用 Cordis、SlotCore 和内存中的 React 组件，检查两种启停次序、引用释放与普通列表筛选。
+[交接测试](../test/clients.mts)使用 Cordis、SlotCore 和内存中的 React 组件，
+检查编译后的常驻与归档插件、动态加入的 ACP 目录、引用释放与普通列表筛选。
+[提供方测试](../test/providers.test.mts)覆盖三方六种顺序，
+[浏览区测试](../test/browser.test.mts)覆盖菜单、定位和接管交接。
 [扩展测试](../test/extensions.mts)检查实际登记的行组件、旧标题服务和标题标签的轮询切换。
 目录、授权和网络请求均由测试提供。
 页面中的视觉、焦点、手势、触屏操作与第三方专属样式仍需在实际界面确认。

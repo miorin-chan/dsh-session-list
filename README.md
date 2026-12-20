@@ -2,9 +2,10 @@
 
 [简体中文](README.zh.md)
 
-`@miorin/dsh-session-list` supplies the sidebar used by **Watched sessions** and **View archived chats**.
-Each plugin bundles the browser and its styles.
-Users can enable either plugin or both.
+`@miorin/dsh-session-list` supplies the sidebar used by **Watched sessions**, **View archived chats** and ACP.
+Each plugin bundles the browser and its styles. Enable any combination to share one list.
+ACP conversations appear alongside native chats in their workspace.
+After a confirmed takeover, the native chat replaces the local row and links back to the original transcript.
 
 Plugins that need only session data can import `catalog`, `attention`, `archive`,
 `drafts`, `preferences`, `scope` or `search` as subpaths.

@@ -16,11 +16,21 @@ export function isGroupBy(value: unknown): value is GroupBy {
   return value === 'flat' || value === 'workspace' || value === 'workspace-tree'
 }
 
+/** Presentation only. These local keys must never be used as Session resources. */
+export interface LocalRowScope {
+  readonly id: `acp:${string}`
+  readonly group: string
+  readonly activity: boolean
+  readonly selected: boolean
+}
+
 export interface OrdinaryListScope {
   readonly excludedIds: ReadonlySet<SessionId>
   readonly archiveFilter: ArchiveFilter
   readonly viewingArchiveId: SessionId | null
   readonly groupBy?: GroupBy
+  readonly localRows?: readonly LocalRowScope[]
+  readonly viewingOriginalId?: SessionId
 }
 
 export interface OrdinaryListSource {
@@ -49,7 +59,7 @@ function readSource(entry: StoredEntry | undefined): OrdinaryListSource | undefi
 
 function readScope(value: unknown): OrdinaryListScope | undefined {
   if (typeof value !== 'object' || value === null) return
-  const { excludedIds, archiveFilter, viewingArchiveId, groupBy } = value as Partial<OrdinaryListScope>
+  const { excludedIds, archiveFilter, viewingArchiveId, groupBy, localRows, viewingOriginalId } = value as Partial<OrdinaryListScope>
   if (archiveFilter !== 'default' && archiveFilter !== 'show' && archiveFilter !== 'only') return
   if (!(excludedIds instanceof Set) || ![...excludedIds].every(id => typeof id === 'string')) return
   // Older browsers only publish the filter and exclusions. Keep both even if the optional target is malformed.
@@ -57,6 +67,10 @@ function readScope(value: unknown): OrdinaryListScope | undefined {
     excludedIds, archiveFilter,
     viewingArchiveId: typeof viewingArchiveId === 'string' && viewingArchiveId.trim() ? viewingArchiveId : null,
     ...(isGroupBy(groupBy) ? { groupBy } : {}),
+    ...(typeof viewingOriginalId === 'string' && viewingOriginalId ? { viewingOriginalId } : {}),
+    ...(Array.isArray(localRows) && localRows.every(item => typeof item?.id === 'string' && item.id.startsWith('acp:')
+      && typeof item.group === 'string' && typeof item.activity === 'boolean' && typeof item.selected === 'boolean')
+      ? { localRows } : {}),
   }
 }
 

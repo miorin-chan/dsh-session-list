@@ -2,6 +2,70 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ACTION, BROWSER, SERVICE, fixture, loadList, settle } from './fixture.mts'
 
+for (const order of [
+  ['acp', 'archive', 'watched'], ['acp', 'watched', 'archive'], ['archive', 'acp', 'watched'],
+  ['archive', 'watched', 'acp'], ['watched', 'acp', 'archive'], ['watched', 'archive', 'acp'],
+]) {
+  test(`one winner shares the same live catalog across ${order.join(' → ')}`, async () => {
+    const f = fixture()
+    const removeHost = f.host()
+    const original = f.winner()
+    const stops = new Map()
+    function verify() {
+      assert.equal(f.slots.entriesOfSlot(BROWSER).length, 1)
+      assert.equal(f.slots.entries(BROWSER).length, stops.size + 1)
+      if (!stops.size) { assert.equal(f.winner(), original); return }
+      const binding = f.winner().inject()
+      assert.equal(binding.role, stops.has('watched') ? 'watched' : stops.has('archive') ? 'archive' : 'acp')
+      assert.equal(binding.catalogSource.getSnapshot(), stops.has('acp') ? f.catalog : undefined)
+      assert.equal(binding.archive.getSnapshot(), stops.has('archive') ? f.viewer : undefined)
+      assert.equal(f.menus(), stops.has('watched') ? 1 : 0)
+      assert.equal(f.catalog.size(), 0, 'registrations do not subscribe to the catalog before rendering')
+    }
+    for (const role of order) {
+      const withdraw = role === 'archive' ? f.ctx.provide(SERVICE, f.viewer) : undefined
+      const stop = f.mount(role)
+      stops.set(role, () => { stop(); withdraw?.() })
+      await settle()
+      verify()
+    }
+    for (const role of order) {
+      stops.get(role)()
+      stops.delete(role)
+      await settle()
+      verify()
+    }
+    removeHost()
+    f.shell()
+  })
+}
+
+test('an earlier provider withdraws on unfamiliar priority and resumes when the ACP browser stops', async () => {
+  const f = fixture()
+  const removeHost = f.host()
+  const legacy = f.mount('archive')
+  const oldEntry = f.winner()
+  legacy()
+  const register = () => f.slots.register({ name: BROWSER, priority: -1, children: oldEntry.children }, () => null)
+  let release = register()
+  const unwatch = f.slots.subscribe(BROWSER, () => {
+    const unknown = f.slots.entries(BROWSER).some(entry => entry.options.priority === -0.5)
+    if (unknown && release) { release(); release = undefined }
+    if (!unknown && !release) release = register()
+  })
+  const stop = f.mount('acp')
+  await settle()
+  assert.equal(f.winner().inject().catalog, f.catalog)
+  assert.equal(f.slots.entries(BROWSER).length, 2)
+  stop()
+  await settle()
+  assert.equal(f.winner().options.priority, -1)
+  unwatch()
+  release()
+  removeHost()
+  f.shell()
+})
+
 for (const first of ['archive', 'watched']) {
   for (const stopFirst of ['archive', 'watched']) {
     test(`independent bundles, ${first} loads and ${stopFirst} stops first`, async () => {

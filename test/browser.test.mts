@@ -27,7 +27,8 @@ async function setup(t, mode = 'workspace-tree', filter = 'default', role = 'arc
     tree = create(data.render(), {
       createNodeMock(node) {
         const key = node.props['data-row-key']
-        if (key) return { scrollIntoView(opts) { scrolled.push([key, opts]) } }
+        if (key) return { focus() {}, scrollIntoView(opts) { scrolled.push([key, opts]) }, getBoundingClientRect: () => ({ left: 4, bottom: 15 }) }
+        if (node.type === 'button') return { getBoundingClientRect: () => ({ left: 3, bottom: 10 }) }
         return null
       },
     })
@@ -35,6 +36,7 @@ async function setup(t, mode = 'workspace-tree', filter = 'default', role = 'arc
   t.after(async () => {
     await act(async () => tree.unmount())
     assert.equal(f.viewing.size(), 0)
+    assert.equal(f.catalog.size(), 0)
     assert.equal(frames.size, 0)
     stop()
     remove()
@@ -50,6 +52,177 @@ async function setup(t, mode = 'workspace-tree', filter = 'default', role = 'arc
   const update = () => act(async () => tree.update(data.render()))
   const view = async id => { await act(async () => f.viewing.set(id)); await frame() }
   return { ...f, ...data, item, row, archiveStatus, ids, selected, scrolled, update, view, tree, stop }
+}
+
+const conversation = (id, fields = {}) => ({ id, title: `Terminal ${id}`, cwd: '/work/child', updatedAt: 100,
+  label: 'Local profile', description: 'Idle', state: 'idle', ...fields })
+
+for (const mode of ['workspace', 'workspace-tree', 'flat']) {
+  test(`${mode}: local rows share paging and reveal, with independent identity, menus and keyboard activation`, async t => {
+    const f = await setup(t, mode, 'default', 'acp')
+    const items = [conversation('live'), conversation('a', { updatedAt: 0, state: 'approval' })]
+    await act(async () => f.catalog.set({ items, currentId: 'a' }))
+    await frame()
+    assert.deepEqual(f.selected(), ['session:acp:a'])
+    assert.deepEqual(f.scrolled, [['session:acp:a', { block: 'nearest' }]])
+    assert.ok(f.row('chat-62'))
+    assert.ok(f.ids().indexOf('acp:live') < f.ids().indexOf('chat-0'))
+    assert.equal(f.row('a'), undefined, 'the unrelated archive remains hidden')
+    assert.equal(f.row('acp:a').props.draggable, false)
+    assert.equal(f.row('acp:a').findAllByType('extension').length, 0)
+    const event = { preventDefault() {}, stopPropagation() {}, target: null, currentTarget: null }
+    await act(async () => f.row('acp:a').props.onContextMenu({ ...event, clientX: 1, clientY: 2 }))
+    assert.equal(f.tree.root.findByType('local-menu').props.id, 'a')
+    await act(async () => f.tree.root.findByType('local-menu').props.close())
+    await act(async () => f.row('acp:a').props.onKeyDown({ ...event, key: 'F10', shiftKey: true }))
+    assert.equal(f.tree.root.findByType('local-menu').props.id, 'a')
+    await act(async () => f.tree.root.findByType('local-menu').props.close())
+    for (const key of ['Enter', ' ']) await act(async () => f.row('acp:live').props.onKeyDown({ ...event, key }))
+    await act(async () => f.row('acp:live').props.onClick())
+    await frame()
+    assert.deepEqual(f.localOpens, [['live', false], ['live', false], ['live', false]])
+    assert.deepEqual(f.selected(), ['session:acp:live'])
+    assert.equal(f.scrolled.length, 2, 'reopening an already selected row does not cause another scroll')
+    assert.ok(f.accessChecks.every(id => !id.startsWith('acp:')))
+    assert.deepEqual(f.nativeOpens, [])
+    assert.deepEqual(f.archiveOpens, [])
+    assert.deepEqual(f.writes, [])
+    if (mode !== 'flat') {
+      await act(async () => f.item('workspace:nested').props.onClick())
+      assert.equal(f.row('acp:live'), undefined)
+      await act(async () => f.catalog.set({ items: [conversation('live')], currentId: 'live' }))
+      assert.equal(f.row('acp:live'), undefined, 'stream updates respect a manual fold')
+    }
+  })
+}
+
+test('only legacy records use unique paths and a deleted workspace does not claim a replacement', async t => {
+  const f = await setup(t, 'workspace', 'default', 'acp')
+  const scope = f.winner().inject().ordinaryListScope
+  const items = [conversation('legacy'), conversation('explicit', { workspaceId: 'parent' }),
+    conversation('deleted', { workspaceId: 'missing' }), conversation('outside', { cwd: '/elsewhere' })]
+  await act(async () => f.catalog.set({ items, currentId: 'deleted' }))
+  assert.deepEqual(scope.getSnapshot().localRows.map(row => [row.id, row.group]), [
+    ['acp:legacy', 'nested'], ['acp:explicit', 'parent'], ['acp:deleted', ''], ['acp:outside', ''],
+  ])
+  assert.deepEqual(f.ids(), ['acp:deleted', 'acp:outside'])
+  f.workspaces.items = [...f.workspaces.items, { workspaceId: 'duplicate', title: 'Same', path: '/work/child', sessionIds: [] }]
+  await f.update()
+  assert.equal(scope.getSnapshot().localRows[0].group, '')
+  assert.deepEqual(f.ids(), ['acp:deleted', 'acp:legacy', 'acp:outside'])
+})
+
+test('search dispatch stays local, rejects stale actions, and respects archive-only mode', async t => {
+  const f = await setup(t, 'flat', 'show', 'acp')
+  const input = () => f.tree.root.findByType('input')
+  const query = async value => act(async () => input().props.onChange({ target: { value } }))
+  const result = () => f.tree.root.findAll(node => node.type === 'div' && node.props['data-acp-conversation'])[0]
+  await act(async () => f.catalog.set({ items: [conversation('a', { title: 'Orchid', state: 'running' })] }))
+  await query('Orchid')
+  assert.equal(f.tree.root.findAll(node => node.type === 'div' && node.props.role === 'treeitem').length, 2)
+  const stale = result().props.onClick
+  await act(async () => f.catalog.set({ items: [] }))
+  await act(async () => stale())
+  assert.equal(input().props.value, 'Orchid')
+  await act(async () => f.catalog.set({ items: [conversation('a', { title: 'Orchid' })] }))
+  await act(async () => result().props.onClick())
+  assert.equal(input().props.value, '')
+  assert.deepEqual(f.localOpens, [['a', false]])
+  assert.deepEqual(f.nativeOpens, [])
+  assert.deepEqual(f.archiveOpens, [])
+  f.stored.archivedFilter = 'only'
+  await f.update()
+  assert.equal(f.row('acp:a'), undefined)
+  await query('Orchid')
+  assert.equal(result(), undefined)
+  assert.ok(f.accessChecks.every(id => !id.startsWith('acp:')))
+})
+
+test('completion keeps one native target under pin, archive, deletion, and origin constraints', async t => {
+  const f = await setup(t, 'flat', 'default', 'acp')
+  const takeover = targetId => act(async () => f.catalog.set({ items: [conversation('copy', { targetId })], currentId: 'copy' }))
+  await takeover('live')
+  assert.equal(f.row('acp:copy'), undefined)
+  assert.equal(f.row('live').findAllByProps({ 'data-acp-destination': '' }).length, 1)
+  assert.deepEqual(f.selected(), ['session:live'])
+  await act(async () => f.row('live').props.onClick())
+  assert.deepEqual(f.nativeOpens, ['live'])
+  for (const hidden of ['a', 'child', 'side', 'blank']) {
+    await takeover(hidden)
+    assert.equal(f.row('acp:copy'), undefined)
+    assert.equal(f.row(hidden), undefined)
+  }
+  await takeover('missing')
+  assert.ok(f.row('acp:copy'))
+  assert.equal(f.row('acp:copy').findAllByType('button').length, 0)
+  await act(async () => f.row('acp:copy').props.onClick())
+  assert.deepEqual(f.localOpens, [['copy', true]])
+  assert.deepEqual(f.nativeOpens, ['live'])
+})
+
+test('a late catalog follows the winning registration without replacing the browser or introducing local ids in orders', async t => {
+  const f = await setup(t, 'flat', 'default', 'watched')
+  const winner = f.winner()
+  f.stored.orderBy = 'manual'
+  f.stored.sessionOrderByAccount = { __flat_session_order__: ['chat-2', 'live'] }
+  f.catalog.set({ items: [conversation('watched', { state: 'running' }), conversation('moved', { targetId: 'watched' })] })
+  let stop
+  await act(async () => { stop = f.mount('acp'); await settle() })
+  assert.equal(f.winner(), winner)
+  assert.equal(f.catalog.size(), 1)
+  assert.ok(f.row('acp:watched'))
+  assert.deepEqual(f.ids().slice(0, 3), ['chat-2', 'live', 'acp:watched'])
+  assert.equal(f.row('acp:moved'), undefined)
+  assert.equal(f.row('watched'), undefined)
+  const original = globalThis.document
+  globalThis.document = new EventTarget()
+  try {
+    const drag = id => f.tree.root.find(node => node.props.node?.id === id && !!node.props.drag).props.drag
+    await act(async () => drag('chat-2').start())
+    await act(async () => drag('chat-0').drop('after'))
+  } finally { globalThis.document = original }
+  const [key, ids, orders] = f.writes.at(-1)
+  assert.equal(key, '__flat_session_order__')
+  assert.deepEqual(ids.slice(0, 3), ['live', 'chat-0', 'chat-2'])
+  assert.ok(ids.includes('watched'), 'hidden native members retain their place')
+  assert.ok(orders[key].includes('a'), 'native account still includes archives')
+  assert.ok(f.writes.every(write => !JSON.stringify(write).includes('acp:')))
+  await act(async () => { stop(); await settle() })
+  assert.equal(f.catalog.size(), 0)
+  assert.equal(f.row('acp:watched'), undefined)
+  assert.equal(f.winner(), winner)
+})
+
+for (const order of ['catalog', 'native']) {
+  test(`${order} first: completion swaps the local row for its real target without leaving an exit animation`, async t => {
+    const f = await setup(t, 'flat', 'default', 'acp')
+    const item = conversation('transition', { title: 'Same title' })
+    const animated = () => f.tree.root.find(node => !!node.props.rowKeys)
+    const bind = () => act(async () => f.catalog.set({ items: [{ ...item, targetId: 'real' }] }))
+    const arrive = async () => {
+      f.sessions.ids = [...f.sessions.ids, 'real']
+      f.sessions.byId = { ...f.sessions.byId, real: { ...f.sessions.byId.live, id: 'real', title: item.title, retainedBy: {} } }
+      await f.update()
+    }
+    await act(async () => f.catalog.set({ items: [item] }))
+    assert.ok(f.row('acp:transition'))
+    const initial = animated().props.resetKey
+    if (order === 'catalog') {
+      await bind()
+      assert.ok(f.row('acp:transition'))
+      assert.equal(f.row('real'), undefined)
+      await arrive()
+    } else {
+      await arrive()
+      assert.ok(f.row('acp:transition'), 'an unconfirmed target cannot claim an ACP entry with the same title')
+      assert.ok(f.row('real'))
+      assert.equal(f.row('real').findAllByProps({ 'data-acp-destination': '' }).length, 0)
+      await bind()
+    }
+    assert.notEqual(animated().props.resetKey, initial)
+    assert.equal(f.row('acp:transition'), undefined)
+    assert.equal(f.row('real').findAllByProps({ 'data-acp-destination': '' }).length, 1)
+  })
 }
 
 for (const mode of ['workspace', 'workspace-tree', 'flat']) {

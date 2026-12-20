@@ -80,6 +80,14 @@ for (const first of ['archive', 'watched']) {
       await render()
       assert.equal(f.winner().inject().role, 'watched')
       assert.equal(menu.size, 2)
+      // A separately built third provider joins both already-built clients. No consumer recompiles here.
+      f.catalog.set({ items: [{ id: 'local', title: 'Local row', label: 'Profile', state: 'running',
+        cwd: '/work', description: 'Working', updatedAt: 1000 }] })
+      await act(async () => { stops.set('acp', f.mount('acp')); await settle() })
+      assert.equal(f.winner().inject().role, 'watched')
+      assert.equal(rows('acp:local').length, 1)
+      assert.equal(rows('watched').length, 1)
+      assert.equal(sourceOfList.getSnapshot().localRows[0].activity, true)
       assert.equal(slots.entriesOfSlot(`dsh-session-list.watched.${ACTION}`).length, 0)
       if (first === 'watched') {
         data.stored.archivedFilter = 'show'
@@ -106,6 +114,7 @@ for (const first of ['archive', 'watched']) {
       await render()
       assert.equal(menu.size, 1)
       assert.equal(rows('watched').length, 1)
+      assert.equal(rows('acp:local').length, 1)
       assert.equal(f.winner().inject().role, first === 'archive' ? 'watched' : 'archive')
       if (first === 'archive') {
         assert.equal(releases, 1)
