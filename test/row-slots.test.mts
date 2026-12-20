@@ -77,8 +77,7 @@ for (const first of ['archive', 'watched'] as const) {
     slots.register({ name: HOVER, id: FORGE, order: 20 }, component)
     slots.register({ name: ACTION, id: 'pin', order: 200 }, component)
     slots.register({ name: ACTION, id: 'archive', order: 100, label, store, inject, locale: 'workspace' }, component)
-    slots.register({ name: ACTION, id: 'dsh-archived-session-viewer', order: 50 }, component)
-    const hostArchive = active(ACTION)[1]
+    const hostArchive = active(ACTION)[0]
     const second = first === 'archive' ? 'watched' : 'archive'
     const a = mount(first)
     const b = mount(second)
@@ -92,12 +91,12 @@ for (const first of ['archive', 'watched'] as const) {
         assert.deepEqual(slots.entries(name), active(source))
         for (const item of active(name)) assert.equal(item.component, component)
       }
-      const copy = active(target(role, ACTION))[1]
+      const copy = active(target(role, ACTION))[0]
       assert.notEqual(copy, hostArchive)
       assert.equal(copy.store, store)
       assert.equal(copy.inject, inject)
       assert.equal(copy.options.label, label)
-      assert.deepEqual(ids(target(role, ACTION)), ['dsh-archived-session-viewer', 'archive', 'pin'])
+      assert.deepEqual(ids(target(role, ACTION)), ['archive', 'pin'])
     }
     a.stop()
     a.stop()
@@ -108,7 +107,7 @@ for (const first of ['archive', 'watched'] as const) {
     b.remove()
     b.stop()
     assert.equal(listeners.size, 0)
-    assert.equal(active(ACTION)[1], hostArchive)
+    assert.equal(active(ACTION)[0], hostArchive)
     assert.equal(slots.spec(ACTION), native[ACTION])
   })
 }

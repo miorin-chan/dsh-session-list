@@ -56,8 +56,7 @@ export type BrowserProps = WorkspaceBrowserProps & {
   renderSectionSlot: WorkspaceBrowserProps['renderSlot']
 }
 
-// The upstream components use this toast key as the archived row's aria-description.
-// Only change it for rows for which the viewer can offer the same action as the eye button.
+// Native rows use row.archived in the hover card and the toast key for aria-description.
 const ArchiveLabel = createContext<string | undefined>(undefined)
 function ArchivedRow(props: ComponentProps<typeof SessionNodeItem> | ComponentProps<typeof SearchResultItem>) {
   const label = useContext(ArchiveLabel)
@@ -65,7 +64,7 @@ function ArchivedRow(props: ComponentProps<typeof SessionNodeItem> | ComponentPr
   const readable = props.useSessionAccess(row.id, ARCHIVE_READ)
   const followable = props.useSessionAccess(row.id, ARCHIVE_FOLLOW)
   const t: BrowserProps['t'] = label && readable && followable && !('blank' in row && row.blank)
-    ? (key, params) => key === 'toast.archivedNotOpenable' ? label : props.t(key, params)
+    ? (key, params) => key === 'row.archived' || key === 'toast.archivedNotOpenable' ? label : props.t(key, params)
     : props.t
   return 'node' in props ? <SessionNodeItem {...props} t={t} /> : <SearchResultItem {...props} t={t} />
 }

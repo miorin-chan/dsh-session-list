@@ -8,7 +8,6 @@ for (const first of ['archive', 'watched']) {
       const f = fixture()
       const removeHost = f.host()
       const original = f.winner()
-      const removeEye = f.slots.register({ name: ACTION, id: 'eye', order: 50 }, () => null)
       const stops = new Map()
       let withdraw
       for (const role of [first, first === 'archive' ? 'watched' : 'archive']) {
@@ -22,7 +21,6 @@ for (const first of ['archive', 'watched']) {
         assert.equal(f.menus(), stops.has('watched') ? 1 : 0)
       }
       assert.equal(f.slots.entriesOfSlot(BROWSER).length, 1)
-      assert.equal(f.slots.entriesOfSlot(`dsh-session-list.watched.${ACTION}`).length, 1)
       const binding = f.winner().inject()
       assert.equal(binding.archive.getSnapshot(), f.viewer)
       assert.equal(binding.archive.open('a'), true)
@@ -30,7 +28,7 @@ for (const first of ['archive', 'watched']) {
       assert.equal(f.viewing.size(), 0, 'the unrendered providers must not subscribe to the selection')
       binding.ordinaryListScope.publish({ excludedIds: new Set(), archiveFilter: 'default', viewingArchiveId: 'a' })
       stops.get(stopFirst)()
-      if (stopFirst === 'archive') { removeEye(); withdraw() }
+      if (stopFirst === 'archive') withdraw()
       await settle()
       assert.equal(f.slots.entries(BROWSER).length, 2)
       if (stopFirst === 'watched') {
@@ -38,14 +36,12 @@ for (const first of ['archive', 'watched']) {
         assert.equal(f.menus(), 0)
         assert.equal(binding.ordinaryListScope.getSnapshot(), undefined)
         assert.equal(f.winner().inject().archive.getSnapshot().viewing.getSnapshot(), 'a')
-        removeEye()
         withdraw()
       } else {
         assert.equal(f.winner().options.priority, -2)
         assert.equal(f.winner().inject().archive, binding.archive)
         assert.equal(binding.archive.getSnapshot(), undefined)
         assert.equal(binding.archive.open('a'), false)
-        assert.deepEqual(f.slots.entriesOfSlot(`dsh-session-list.watched.${ACTION}`), [])
       }
       stops.get(stopFirst === 'archive' ? 'watched' : 'archive')()
       await settle()

@@ -20,7 +20,8 @@ const script = outputFiles.find(file => file.path.endsWith('.js'))!.text
 const styles = outputFiles.find(file => file.path.endsWith('.css'))!.text
 const passthrough = ({ children }) => children
 const primitives = new Proxy({
-  HoverCard: ({ anchor }) => anchor, HoverCardGroup: passthrough, Tooltip: passthrough, AnimatedRows: passthrough,
+  HoverCard: ({ anchor, content }) => createElement('hover-card', null, anchor, content),
+  HoverCardGroup: passthrough, Tooltip: passthrough, AnimatedRows: passthrough,
   Menu: ({ anchor }) => anchor, MarqueeText: passthrough, relativeTime: () => ({ unit: 'now' }),
   useHoverMarquee: () => ({}), useRowDragPreview: () => ({}),
 }, { get: (target, key) => target[key] ?? 'svg' })

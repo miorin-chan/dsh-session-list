@@ -80,7 +80,7 @@ for (const first of ['archive', 'watched']) {
       await render()
       assert.equal(f.winner().inject().role, 'watched')
       assert.equal(menu.size, 2)
-      assert.equal(slots.entriesOfSlot(`dsh-session-list.watched.${ACTION}`).length, 1)
+      assert.equal(slots.entriesOfSlot(`dsh-session-list.watched.${ACTION}`).length, 0)
       if (first === 'watched') {
         data.stored.archivedFilter = 'show'
         await render()
@@ -97,6 +97,8 @@ for (const first of ['archive', 'watched']) {
       assert.equal(rows('watched').length, 1)
       assert.equal(rows('a').length, 1)
       assert.equal(rows('a')[0].props['aria-selected'], true)
+      assert.equal(rows('a')[0].props['aria-description'], 'viewHint')
+      assert.equal(rows('a')[0].parent.findAllByProps({ children: 'viewHint' }).length, 1)
       assert.equal(rows('b').length, 0)
       assert.equal(retains, 1)
       assert.equal(releases, 0)

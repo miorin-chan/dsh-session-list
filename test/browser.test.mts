@@ -42,12 +42,14 @@ async function setup(t, mode = 'workspace-tree', filter = 'default', role = 'arc
   })
   const item = key => tree.root.findAll(node => node.type === 'div' && node.props['data-row-key'] === key)[0]
   const row = id => item(`session:${id}`)
+  const archiveStatus = id => row(id).parent.findAll(node => node.type === 'div' && node.props.className?.includes('hoverArchived'))
+    .map(node => node.findByType('span').children[0])
   const rows = () => tree.root.findAll(node => node.type === 'div' && node.props['data-row-key']?.startsWith('session:'))
   const selected = () => rows().filter(node => node.props['aria-selected']).map(node => node.props['data-row-key'])
   const ids = () => rows().map(node => node.props['data-row-key'].slice(8))
   const update = () => act(async () => tree.update(data.render()))
   const view = async id => { await act(async () => f.viewing.set(id)); await frame() }
-  return { ...f, ...data, item, row, ids, selected, scrolled, update, view, tree, stop }
+  return { ...f, ...data, item, row, archiveStatus, ids, selected, scrolled, update, view, tree, stop }
 }
 
 for (const mode of ['workspace', 'workspace-tree', 'flat']) {
@@ -66,6 +68,7 @@ for (const mode of ['workspace', 'workspace-tree', 'flat']) {
     assert.match(f.row('a').props.className, /archived/)
     assert.match(f.row('a').props.className, /selected/)
     assert.equal(f.row('a').props['aria-description'], 'Read archive')
+    assert.deepEqual(f.archiveStatus('a'), ['Read archive'])
     assert.equal(scope.getSnapshot().viewingArchiveId, 'a')
     assert.equal(scope.getSnapshot().archiveFilter, 'default')
     if (mode === 'workspace-tree') assert.equal(f.item('workspace:parent').props['aria-expanded'], true)
@@ -137,6 +140,7 @@ test('empty, subsidiary, deleted, unarchived and stale ids never gain an archive
 test('native click and keyboard gestures route through the optional viewer and respect row action boundaries', async t => {
   const f = await setup(t, 'flat', 'show', 'watched')
   assert.equal(f.row('watched'), undefined)
+  assert.deepEqual(f.archiveStatus('a'), ['row.archived'])
   assert.equal(f.row('a').props['aria-description'], 'toast.archivedNotOpenable')
   f.row('a').props.onClick()
   assert.deepEqual(f.failed, ['toast'])
@@ -159,6 +163,7 @@ test('native click and keyboard gestures route through the optional viewer and r
   assert.deepEqual(f.nativeOpens, ['live'])
   assert.equal(f.viewing.size(), 1)
   await act(async () => { withdraw(); await settle() })
+  assert.deepEqual(f.archiveStatus('a'), ['row.archived'])
   assert.equal(f.viewing.size(), 0)
   assert.deepEqual(f.selected(), [])
   assert.equal(f.winner().inject().ordinaryListScope.getSnapshot().viewingArchiveId, null)
@@ -196,9 +201,13 @@ test('only readable archives announce the view command, and Restore is a separat
   await f.update()
   assert.equal(f.row('a').props['aria-description'], 'toast.archivedNotOpenable')
   assert.equal(f.row('b').props['aria-description'], 'toast.archivedNotOpenable')
+  assert.deepEqual(f.archiveStatus('a'), ['row.archived'])
+  assert.deepEqual(f.archiveStatus('b'), ['row.archived'])
+  assert.deepEqual(f.archiveStatus('stray'), ['Read archive'])
   assert.equal(f.row('stray').props['aria-description'], 'Read archive')
   f.workspaces.phase = 'pending'
   await f.update()
+  assert.deepEqual(f.archiveStatus('stray'), ['row.archived'])
   assert.equal(f.row('stray').props['aria-description'], 'toast.archivedNotOpenable')
   f.workspaces.phase = 'ready'
   await f.update()

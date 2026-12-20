@@ -47,7 +47,7 @@ if (archived.has(id) && isListedSession(sessions.byId[id]) && requestArchive(ctx
 - [归档](../src/archive-service.ts)每次打开时查找服务。
   同步 `true` 才表示接手，`false` 表示拒绝该目标，`undefined` 表示当前服务不可用。
   仅跳转的调用方可使用只提供 `open` 的旧服务。
-  完整浏览区还要求 `viewing` 和 `viewLabel`，以同步选中行和读屏文案。
+  完整浏览区还要求 `viewing` 和 `viewLabel`，以同步选中行、悬浮提示和读屏文案。
   列表的只读操作和双向引用核对 `session/events` 和 `session/follow`，最终授权仍由面板检查。
 - [列表快照](../src/scope.ts)只跟随当前 `sidebar.workspaces` 登记。
   窄栏或原生列表没有快照时，不应沿用上一个提供方的排除集。

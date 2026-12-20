@@ -32,8 +32,8 @@
    归档单用空分区。
 2. [归档服务](../src/archive.ts)由面板提供。
    归档列表直接持有该对象，常驻列表通过 Cordis 跟踪 `miorinArchivedSessionViewer`，在点击时重新查找。
-   `open(id)` 同步返回是否接手，`viewing` 发布正在查看的编号或 `null`，`viewLabel()` 提供操作文案。
-   读屏描述同时核对 `session/events` 和 `session/follow`。
+   `open(id)` 同步返回是否接手，`viewing` 发布正在查看的编号或 `null`，`viewLabel()` 提供只读查看提示。
+   归档行核对 `session/events` 和 `session/follow` 后，在原生悬浮卡片和读屏描述中使用同一提示。
    最终访问权限由面板再次检查。
 3. [浏览区](../src/WorkspaceBrowser.tsx)用完整目录生成排序和搜索输入。
    只在隐藏归档时为列表派生一个临时副本，保留目标的归档标记，排除其他归档。
