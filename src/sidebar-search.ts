@@ -1,31 +1,58 @@
-import type { WorkspaceBrowserInjected } from '@deepseek-ai/dsh-client-ui-workspace/client'
-import type { ArchivedFilter } from '@deepseek-ai/dsh-client-ui-workspace/src/client/tree.ts'
+import type { ArchiveFilter } from './scope'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
+export const TITLE_SEARCH_SERVICE = 'sessionTitleHistorySearch'
+export interface SearchPage {
+  items: readonly { sessionId: SessionId; snippet: string }[]
+  hasMore: boolean
+}
 export type HistorySearchOutcome =
-  | { status: 'ready'; items: readonly { sessionId: SessionId; snippet: string }[]; hasMore: boolean }
+  | ({ status: 'ready' } & SearchPage)
   | { status: 'timeout' | 'unavailable' }
 
-type BodySearch = WorkspaceBrowserInjected['searchSessions']
-type SearchPage = Awaited<ReturnType<BodySearch>>
+type BodySearch = (query: string, signal: AbortSignal) => Promise<SearchPage>
 
-const SEARCH_ARCHIVE_MODES = { default: 'unarchived', show: 'all', only: 'archived' } as const
+const SEARCH_ARCHIVE_MODES = {
+  default: 'unarchived', show: 'all', only: 'archived',
+} as const satisfies Record<ArchiveFilter, string>
 
-type SearchArchive = (typeof SEARCH_ARCHIVE_MODES)[ArchivedFilter]
+export type SearchArchive = (typeof SEARCH_ARCHIVE_MODES)[ArchiveFilter]
+
+export function isSearchArchive(value: unknown): value is SearchArchive {
+  return Object.values(SEARCH_ARCHIVE_MODES).some(mode => mode === value)
+}
 
 /** Optional Client service. The provider supplies already-localized snippets. */
 export interface SessionTitleHistorySearch {
   searchHistory(query: string, signal: AbortSignal, archive?: SearchArchive): Promise<HistorySearchOutcome>
 }
 
-export function isTitleHistorySearch(value: unknown): value is SessionTitleHistorySearch {
+function isTitleHistorySearch(value: unknown): value is SessionTitleHistorySearch {
   return typeof value === 'object' && value !== null
     && 'searchHistory' in value && typeof value.searchHistory === 'function'
+}
+
+/** A bad provider must not suppress native body hits or throw while the browser is painting. */
+function checkedHistory(result: HistorySearchOutcome): HistorySearchOutcome {
+  if (result?.status === 'timeout' || result?.status === 'unavailable') return result
+  if (result?.status === 'ready' && typeof result.hasMore === 'boolean' && Array.isArray(result.items)
+    && result.items.every(hit => typeof hit?.sessionId === 'string' && hit.sessionId && typeof hit.snippet === 'string')) {
+    return result
+  }
+  return { status: 'unavailable' }
 }
 
 export type HistorySearch = (
   query: string, signal: AbortSignal, archive: SearchArchive,
 ) => Promise<HistorySearchOutcome> | undefined
+
+export function createHistorySearch(ctx: { get(name: typeof TITLE_SEARCH_SERVICE): unknown }): HistorySearch {
+  return (query, signal, archive) => {
+    signal.throwIfAborted()
+    const service = ctx.get(TITLE_SEARCH_SERVICE)
+    if (isTitleHistorySearch(service)) return service.searchHistory(query, signal, archive)
+  }
+}
 
 type BodyOutcome = ({ status: 'ready' } & SearchPage) | { status: 'timeout' | 'error' }
 interface LaneOutcomes {
@@ -49,7 +76,7 @@ export function updateSearchLanes(current: SearchLanes, patch: Partial<LaneOutco
 /** Publish each lane independently. The body deadline never cancels the history request. */
 export function runSearchLanes(
   query: string,
-  archivedFilter: ArchivedFilter,
+  archivedFilter: ArchiveFilter,
   signal: AbortSignal,
   searchBody: BodySearch,
   searchHistory: HistorySearch,
@@ -85,7 +112,7 @@ export function runSearchLanes(
   if (signal.aborted) return
 
   const finishHistory = (outcome: HistorySearchOutcome) => {
-    if (!signal.aborted) update({ history: outcome })
+    if (!signal.aborted) update({ history: checkedHistory(outcome) })
   }
   // Resolve the optional service per search so enabling/disabling its plugin does not remount the sidebar.
   try {
@@ -101,12 +128,12 @@ export function runSearchLanes(
 export function mergeSearchPages({ body, history, firstReady }: SearchLanes): SearchPage {
   const bodyPage = body.status === 'ready' ? body : undefined
   const historyPage = history.status === 'ready' ? history : undefined
-  if (bodyPage === undefined) return historyPage ?? { items: [], hasMore: false }
-  if (historyPage === undefined) return bodyPage
+  if (!bodyPage && !historyPage) return { items: [], hasMore: false }
 
   // A late lane can enrich an existing hit without moving it across the native row limit.
   const hits = new Map<SessionId, Partial<Record<SearchLane, string>>>()
-  const add = (lane: SearchLane, page: SearchPage) => {
+  const add = (lane: SearchLane, page: SearchPage | undefined) => {
+    if (!page) return
     for (const { sessionId, snippet } of page.items) {
       const previous = hits.get(sessionId)
       if (previous?.[lane] === undefined) hits.set(sessionId, { ...previous, [lane]: snippet })
@@ -123,7 +150,7 @@ export function mergeSearchPages({ body, history, firstReady }: SearchLanes): Se
     items: [...hits].map(([sessionId, match]) => ({
       sessionId, snippet: [match.history, match.body].filter(Boolean).join(' · '),
     })),
-    hasMore: bodyPage.hasMore || historyPage.hasMore,
+    hasMore: !!(bodyPage?.hasMore || historyPage?.hasMore),
   }
 }
 

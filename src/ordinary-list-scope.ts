@@ -59,7 +59,7 @@ export function createOrdinaryListScope() {
     },
     publish(next: OrdinaryListScope | undefined) {
       const previous = snapshot
-      if (next === previous || (next && previous && next.archiveFilter === previous.archiveFilter
+      if (next === previous || (next && previous && next.groupBy === previous.groupBy && next.archiveFilter === previous.archiveFilter
         && next.viewingArchiveId === previous.viewingArchiveId
         && next.excludedIds.size === previous.excludedIds.size
         && [...next.excludedIds].every(id => previous.excludedIds.has(id)))) return

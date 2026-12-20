@@ -37,6 +37,7 @@ import { ProjectRowItem, SearchResultItem, SessionNodeItem } from '@deepseek-ai/
 import type { SessionGroupBy } from '@deepseek-ai/dsh-client-ui-workspace/src/client/stores.ts'
 import css from '@deepseek-ai/dsh-client-ui-workspace/src/client/rows/WorkspaceBrowser.module.css'
 import { type archiveSource, displayRows, noSelection, visibleArchive } from './archive'
+import { ARCHIVE_FOLLOW, ARCHIVE_READ } from './archive-service'
 import { excludeWatchedGroups, ordinaryCurrent, type OrdinaryListScopeSource } from './ordinary-list-scope'
 import { type ListSection, type SectionState } from './section'
 import {
@@ -61,8 +62,8 @@ const ArchiveLabel = createContext<string | undefined>(undefined)
 function ArchivedRow(props: ComponentProps<typeof SessionNodeItem> | ComponentProps<typeof SearchResultItem>) {
   const label = useContext(ArchiveLabel)
   const row = 'node' in props ? props.node : props.result
-  const readable = props.useSessionAccess(row.id, 'session/events')
-  const followable = props.useSessionAccess(row.id, 'session/follow')
+  const readable = props.useSessionAccess(row.id, ARCHIVE_READ)
+  const followable = props.useSessionAccess(row.id, ARCHIVE_FOLLOW)
   const t: BrowserProps['t'] = label && readable && followable && !('blank' in row && row.blank)
     ? (key, params) => key === 'toast.archivedNotOpenable' ? label : props.t(key, params)
     : props.t
@@ -1168,8 +1169,8 @@ export function WorkspaceBrowser({
   })
   const { excluded, drag: watchDrag } = top
   useLayoutEffect(() => {
-    ordinaryListScope.publish(wide ? { excludedIds: excluded, archiveFilter: archivedFilter, viewingArchiveId } : undefined)
-  }, [ordinaryListScope, wide, excluded, archivedFilter, viewingArchiveId])
+    ordinaryListScope.publish(wide ? { excludedIds: excluded, archiveFilter: archivedFilter, viewingArchiveId, groupBy } : undefined)
+  }, [ordinaryListScope, wide, excluded, archivedFilter, viewingArchiveId, groupBy])
   useLayoutEffect(() => () => ordinaryListScope.publish(undefined), [ordinaryListScope])
   const searchInput = useRef<HTMLInputElement | null>(null)
   // The list area is this section's own vertical scroller; the sidebar hands wheel

@@ -1,7 +1,7 @@
 {
   "name": "@miorin/dsh-session-list",
   "version": "0.1.0",
-  "description": "Shared DSH sidebar session browser for watched and archived chats",
+  "description": "Shared DSH session browser, sidebar state, search and archive navigation",
   "type": "module",
   "license": "MIT",
   "exports": {
@@ -9,12 +9,20 @@
       "types": "./src/api.d.ts",
       "default": "./src/index.ts"
     },
+    "./archive": "./src/archive-service.ts",
+    "./attention": "./src/attention.ts",
+    "./catalog": "./src/catalog.ts",
+    "./drafts": "./src/drafts.ts",
+    "./preferences": "./src/preferences.ts",
+    "./scope": "./src/scope.ts",
+    "./search": "./src/sidebar-search.ts",
     "./testing": "./src/testing.ts"
   },
   "files": [
     "src",
     "DESIGN.md",
     "docs/README.md",
+    "docs/ecosystem.md",
     "README.zh.md",
     "LICENSE.deepseek-harness",
     "LICENSE.clsx"
@@ -22,7 +30,7 @@
   "scripts": {
     "build": "node scripts/build.mts",
     "test": "node --test test/*.test.mts",
-    "test:clients": "node --test test/clients.mts",
+    "test:clients": "node --test test/clients.mts test/extensions.mts",
     "typecheck": "tsc -p tsconfig.json",
     "check": "npm run typecheck && npm run build && npm test"
   },

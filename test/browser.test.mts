@@ -256,7 +256,7 @@ test('a switch or exit before the next frame cancels an obsolete scroll', async 
   assert.equal(f.item('workspace:parent').props['aria-expanded'], false)
 })
 
-test('the winning scope only notifies on partition, filter or selection changes', async t => {
+test('the winning scope publishes grouping, filters and selection without duplicate notifications', async t => {
   const f = await setup(t, 'flat')
   const scope = f.winner().inject().ordinaryListScope
   const seen = []
@@ -267,6 +267,16 @@ test('the winning scope only notifies on partition, filter or selection changes'
   await f.view('b')
   await f.view(null)
   assert.deepEqual(seen, ['a', 'b', null])
+  assert.equal(scope.getSnapshot().groupBy, 'flat')
+  f.stored.groupBy = 'workspace-tree'
+  await f.update()
+  await f.update()
+  assert.equal(scope.getSnapshot().groupBy, 'workspace-tree')
+  assert.equal(seen.length, 4)
+  f.stored.archivedFilter = 'show'
+  await f.update()
+  assert.equal(scope.getSnapshot().archiveFilter, 'show')
+  assert.equal(seen.length, 5)
   stop()
 })
 

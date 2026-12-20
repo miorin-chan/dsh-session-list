@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { act, create } from 'react-test-renderer'
-import { ACTION, BROWSER, SERVICE, browserProps, fixture, loadClient, settle, source } from './fixture.mts'
-import { createOrdinaryListSource } from '../../../plugins/dsh-session-list-toggle/src/client/ordinary-list-source.ts'
+import { ACTION, BROWSER, SERVICE, browserProps, enableClient, enableSwitcher, fixture, loadClient, settle, source } from './fixture.mts'
+import { createOrdinaryListSource } from '@miorin/dsh-session-list/scope'
 import { ordinarySessions, sessionVisibility } from '../../../plugins/dsh-session-list-toggle/src/client/attention.ts'
 
-// Workspace-only check. Both clients are prebuilt, independent plugin envelopes.
+// Workspace-only check. Each client is a prebuilt, independent plugin envelope.
 // Only fake catalogs and a counted Session reference are available to them.
 const clients = {
   archive: await loadClient('dsh-archived-session-viewer'),
@@ -50,24 +50,11 @@ for (const first of ['archive', 'watched']) {
     const stopSource = sourceOfList.subscribe(() => {})
     const stops = new Map()
     async function enable(role) {
-      // SlotCore implements resolution, declaration and removal. The renderer
-      // normally associates these injection disposers with the plugin fiber.
-      const effects = new Set<() => void>()
-      slots.inject = (name, install) => {
-        assert.ok(slots.spec(name), name)
-        const dispose = install()
-        const remove = () => { if (effects.delete(remove)) dispose?.() }
-        effects.add(remove)
-        return remove
-      }
-      const fiber = await ctx.plugin(clients[role])
+      const stop = await enableClient(f, clients[role])
       stops.set(role, async () => {
-        for (const off of effects) off()
-        await fiber.dispose()
-        await settle()
+        await stop()
         stops.delete(role)
       })
-      await settle()
     }
     let tree
     const rows = id => tree.root.findAll(n => n.type === 'div' && n.props['data-row-key'] === `session:${id}`)
@@ -83,6 +70,11 @@ for (const first of ['archive', 'watched']) {
       await render()
       assert.equal(f.winner().inject().role, first)
       assert.equal(rows('watched').length, 1)
+      for (const groupBy of ['workspace', 'workspace-tree', 'flat']) {
+        data.stored.groupBy = groupBy
+        await render()
+        assert.equal(sourceOfList.getSnapshot().groupBy, groupBy)
+      }
       if (first === 'archive') await act(async () => { assert.equal(ctx.get(SERVICE).open('a'), true) })
       await act(async () => enable(first === 'archive' ? 'watched' : 'archive'))
       await render()
@@ -139,3 +131,61 @@ for (const first of ['archive', 'watched']) {
     assert.deepEqual(f.nativeOpens, [])
   })
 }
+
+test('shipped switcher and reference links follow the same archive panel without opening ordinary chats', async () => {
+  const f = fixture()
+  const { ctx, slots } = f
+  const remove = f.host()
+  const { sessions, workspaces } = browserProps(f, 'flat')
+  const panelInfo = source({ activePanelId: null })
+  const permission = source(true)
+  const grants = new Set()
+  const opened = []
+  let retained = 0
+  ctx.provide('sessions', { list: source(sessions), retain(id) {
+    opened.push(id)
+    retained++
+    return { ready: Promise.resolve({ session: { getSnapshot: () => ({ openState: 'open' }) } }), release() { retained-- } }
+  } })
+  ctx.provide('layout', { panelInfo, selectPanel: activePanelId => panelInfo.set({ activePanelId }) })
+  ctx.provide('locale', { register: () => () => {}, bind: () => key => key })
+  ctx.provide('contextMenus', { register: () => () => {} })
+  ctx.provide('workspaces', { list: source(workspaces) })
+  ctx.provide('remoteAccess', { source: () => permission })
+  ctx.provide('uiWorkspace', { openSession: () => assert.fail('archive opened as a regular conversation') })
+  ctx.provide('conversation', {})
+  ctx.provide('uiSession', { whenAccess(id, endpoint, allow) {
+    assert.equal(id, 'a')
+    grants.add(endpoint)
+    const off = allow()
+    return () => { grants.delete(endpoint); off() }
+  } })
+  const switcher = await enableSwitcher(f)
+  const stopMention = await enableClient(f, await loadClient('dsh-session-mention'))
+  const { backlinks } = slots.entriesOfSlot('conversation.chat.turnTail')[0].inject()
+  const links = backlinks.observeArchives(['a'])
+  const off = links.subscribe(() => {})
+  assert.equal(switcher.actions.openArchivedSession('b'), false)
+  assert.equal(links.getSnapshot().size, 0)
+  const stopArchive = await enableClient(f, clients.archive)
+  assert.deepEqual([...grants], ['session/events', 'session/follow'])
+  assert.equal(backlinks.open('a', links, 'live'), true)
+  await settle()
+  assert.equal(ctx.get(SERVICE).viewing.getSnapshot(), 'a')
+  assert.equal(switcher.actions.openArchivedSession('b'), true)
+  await settle()
+  assert.equal(ctx.get(SERVICE).viewing.getSnapshot(), 'b')
+  assert.equal(retained, 1)
+  await stopArchive()
+  assert.equal(retained, 0)
+  assert.equal(grants.size, 0)
+  assert.equal(links.getSnapshot().size, 0)
+  assert.equal(backlinks.open('a', links, 'live'), false)
+  assert.equal(switcher.actions.openArchivedSession('b'), false)
+  assert.deepEqual(opened, ['a', 'b'])
+  off()
+  await stopMention()
+  await switcher.stop()
+  remove()
+  f.shell()
+})

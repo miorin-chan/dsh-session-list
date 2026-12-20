@@ -27,6 +27,7 @@ const primitives = new Proxy({
 
 function clientModule(name) {
   if (name === '@deepseek-ai/dsh-client-ui-primitives') return primitives
+  if (name === 'react-dom') return { createPortal: () => assert.fail('no dialog should open in this fixture') }
   assert.ok(['react', 'react/jsx-runtime'].includes(name), `unexpected dependency ${name}`)
   return require(name)
 }
@@ -34,6 +35,34 @@ function clientModule(name) {
 export async function loadClient(name) {
   await import(`../../../plugins/${name}/client.js`)
   return modules.get(`@miorin/${name}`)(clientModule)
+}
+
+/** SlotCore resolves the entries. The renderer normally attaches these disposers to the plugin fiber. */
+export async function enableClient({ ctx, slots }, client) {
+  const effects = new Set<() => void>()
+  slots.inject = (name, install) => {
+    assert.ok(slots.spec(name), name)
+    const dispose = install()
+    const remove = () => { if (effects.delete(remove)) dispose?.() }
+    effects.add(remove)
+    return remove
+  }
+  const fiber = await ctx.plugin(client)
+  await settle()
+  return async () => {
+    for (const off of effects) off()
+    await fiber.dispose()
+    await settle()
+  }
+}
+
+export async function enableSwitcher(f) {
+  f.ctx.provide('remote', { $host: { isLoopback: false } })
+  f.ctx.provide('shortcuts', { catalog: source([]), register: () => () => {} })
+  const stop = await enableClient(f, await loadClient('dsh-workspace-switcher'))
+  const actions = f.slots.entriesOfSlot('shell.overlay').map(entry => entry.inject?.()).find(value => value?.openArchivedSession)
+  assert.ok(actions)
+  return { actions, stop }
 }
 
 /** Two separate factories exercise the actual module boundary between the two clients. */
@@ -65,6 +94,9 @@ export function fixture() {
   const keyed = { kind: 'keyed', scope: 'root' }
   const shell = slots.register({ name: 'root', children: {
     [BROWSER]: single, main: keyed, 'contextMenu.icon': keyed, 'plugins.bundle.config': keyed, 'shell.overlay': list,
+    'conversation.input.overlay': list, 'conversation.session.header.actions': list,
+    'conversation.chat.user-actions': list, 'conversation.chat.assistant-actions': list,
+    'conversation.chat.turnTail': list, 'conversation.hero.workspace': single,
   } }, empty)
   const ctx = new Context()
   ctx.provide('slots', slots)

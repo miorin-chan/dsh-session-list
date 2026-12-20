@@ -8,7 +8,8 @@ import type { MountSessionList } from './contract'
 import { createOrdinaryListScope } from './ordinary-list-scope'
 import { mountRowSlots, rowChildren, rowRenderer, ROW_STYLES, type RowSlotProps } from './row-slots'
 import { noSection } from './section'
-import { isTitleHistorySearch, type HistorySearch } from './sidebar-search'
+import { WORKSPACE_VIEW_KEY } from './scope'
+import { createHistorySearch } from './sidebar-search'
 import { WorkspaceBrowser, type BrowserProps } from './WorkspaceBrowser'
 
 const BROWSER = 'sidebar.workspaces'
@@ -29,7 +30,7 @@ export function workspaceBinding(entry: StoredEntry | undefined) {
   if (entry?.locale !== 'workspace' || (entry.options.priority ?? 0) !== 0
     || entry.children?.['sidebar.workspaces.directoryFlow']?.kind !== 'single') return
   const { store } = entry
-  if (!store || typeof store !== 'object' || store.spec?.persist !== 'dsh.workspace.view.v5' || typeof store.create !== 'function') return
+  if (!store || typeof store !== 'object' || store.spec?.persist !== WORKSPACE_VIEW_KEY || typeof store.create !== 'function') return
   const injected = entry.inject?.() as Partial<WorkspaceBrowserInjected> | undefined
   if (!injected || typeof injected.searchResultLimit !== 'number' || !Number.isSafeInteger(injected.searchResultLimit)
     || injected.searchResultLimit < 1
@@ -71,10 +72,7 @@ export const mountSessionList: MountSessionList = (ctx, options) => {
   const styles = options.styles + ROW_STYLES
   const archive = archiveSource(ctx, role === 'archive' ? options.viewer : undefined)
   const section = role === 'watched' ? options.section : noSection
-  const searchHistory: HistorySearch = (query, signal, filter) => {
-    const candidate: unknown = ctx.get('sessionTitleHistorySearch')
-    if (isTitleHistorySearch(candidate)) return candidate.searchHistory(query, signal, filter)
-  }
+  const searchHistory = createHistorySearch(ctx)
   let mounted: { native: StoredEntry; dispose: () => void } | undefined
   let failed: StoredEntry | undefined
   let updating = false

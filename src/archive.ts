@@ -2,22 +2,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionRowState } from '@deepseek-ai/dsh-client-ui-workspace/src/client/tree.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { ARCHIVE_VIEWER_SERVICE, getArchiveOpener, openArchive, type ArchiveViewer } from './archive-service'
+import { isListedSession } from './catalog'
 
-export interface ArchiveViewer {
-  open(id: SessionId): boolean
-  viewing: {
-    getSnapshot(): SessionId | null
-    subscribe(listener: () => void): () => void
-  }
-  viewLabel(): string
-}
-
-const SERVICE = 'miorinArchivedSessionViewer'
 export const noSelection = { getSnapshot: () => null, subscribe: () => () => {} }
 
-function viewerOf(value: unknown): ArchiveViewer | undefined {
-  const viewer = value as Partial<ArchiveViewer> | undefined
-  if (typeof viewer?.open === 'function' && typeof viewer.viewLabel === 'function'
+function viewerOf(ctx: Context): ArchiveViewer | undefined {
+  const viewer: Partial<ArchiveViewer> | undefined = getArchiveOpener(ctx)
+  if (typeof viewer?.viewLabel === 'function'
     && typeof viewer.viewing?.getSnapshot === 'function' && typeof viewer.viewing.subscribe === 'function') {
     return viewer as ArchiveViewer
   }
@@ -33,8 +25,8 @@ export function archiveSource(ctx: Context, own?: ArchiveViewer) {
     selected = next
     for (const listener of listeners) listener()
   }
-  const fiber = own ? undefined : ctx.inject([SERVICE], scope => {
-    const viewer = viewerOf(scope.get(SERVICE))
+  const fiber = own ? undefined : ctx.inject([ARCHIVE_VIEWER_SERVICE], scope => {
+    const viewer = viewerOf(scope)
     if (viewer) scope.effect(() => {
       update(viewer)
       return () => { if (selected === viewer) update(undefined) }
@@ -50,7 +42,7 @@ export function archiveSource(ctx: Context, own?: ArchiveViewer) {
       if (disposed) return false
       try {
         // A click can race service withdrawal between render and dispatch.
-        return (own ?? viewerOf(ctx.get(SERVICE)))?.open(id) === true
+        return openArchive(own ?? viewerOf(ctx), id) === true
       } catch {
         return false
       }
@@ -68,7 +60,7 @@ export function archiveSource(ctx: Context, own?: ArchiveViewer) {
 export function visibleArchive(list: SessionListState, archived: readonly SessionId[], id: SessionId | null) {
   if (!id || !archived.includes(id)) return null
   const row = list.byId[id]
-  return row?.id === id && !row.blank && row.origin !== 'side' && row.origin !== 'subagent' && list.ids.includes(id)
+  return row?.id === id && isListedSession(row) && list.ids.includes(id)
     ? id : null
 }
 

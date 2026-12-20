@@ -2,6 +2,7 @@
 
 [产品设计](../DESIGN.md)说明启停组合与用户可见的行为。
 [中文说明](../README.zh.md)和[英文说明](../README.md)介绍构建环境。
+要接入插件，先查[使用方清单](ecosystem.md)，按需求选择浏览区、纯逻辑入口或原生行扩展。
 
 ## 如何接管和归还列表
 
@@ -40,7 +41,9 @@
    自动展开和临时增加的可见行数不写入偏好，用户主动折叠仍生效。
 4. [普通列表快照](../src/ordinary-list-scope.ts)由正在显示的浏览区发布。
    其他插件从 `slots.entriesOfSlot('sidebar.workspaces')[0]` 获取当前登记，通过 `inject()` 读取 `ordinaryListScope`。
-   它包含 `excludedIds`、`archiveFilter` 和 `viewingArchiveId`，交接时重新订阅。
+   [订阅函数](../src/scope.ts)只跟随当前生效项，交接时释放旧订阅。
+   快照包含 `excludedIds`、`archiveFilter`、`viewingArchiveId` 和 `groupBy`。
+   旧版可以缺少后两项。分组变化也会更新快照。
    折叠成窄栏或卸载时清空快照。
 
 ## 行内扩展和搜索
@@ -67,23 +70,35 @@
 升级时核对上述来源、行操作的属性及触屏样式。
 使用方随包保留[共享库](../LICENSE)、[DeepSeek](../LICENSE.deepseek-harness)和 [clsx](../LICENSE.clsx)的许可。
 
-开发时在两个插件的 `devDependencies` 中使用 `link:../../packages/dsh-session-list`。
-插件构建脚本将 TypeScript 和 CSS 打入各自的客户端包，保留宿主提供的 React 与原生基础控件。
-共享库只在内存中检查构建输出。修改它之后，需重新构建两个插件。
+直接使用方在 `devDependencies` 中指定 `"@miorin/dsh-session-list": "link:../../packages/dsh-session-list"`。
+两个浏览区构建时内联 TypeScript 和 CSS，保留宿主提供的 React 与原生基础控件。
+其他使用方只内联所需逻辑。共享库在内存中检查完整浏览区与各子入口的构建输出。
+修改它之后，需要重新构建用到相应入口的插件。
 独立源码检出需要相同的相对目录布局。
 
 从工作区根目录执行以下检查。
 
 ```sh
 pnpm --dir packages/dsh-session-list install --frozen-lockfile
+pnpm --dir packages/dsh-header-badge install --frozen-lockfile
+pnpm --dir packages/repo-atelier install --frozen-lockfile
 npm --prefix packages/dsh-session-list run check
-for plugin in dsh-watched-sessions dsh-archived-session-viewer dsh-session-list-toggle; do
+for plugin in dsh-watched-sessions dsh-archived-session-viewer dsh-session-list-toggle \
+  dsh-workspace-switcher dsh-session-mention dsh-session-title-history dsh-workspace-title-badge \
+  dsh-collapsed-sidebar-status dsh-repo-atelier dsh-model-presets dsh-atlas-profile \
+  dsh-session-draft dsh-session-workspace-label; do
   pnpm --dir "plugins/$plugin" install --frozen-lockfile
   npm --prefix "plugins/$plugin" test
   npm --prefix "plugins/$plugin" run check
+  node tools/new-dsh-plugin/cli.mts --check "plugins/$plugin"
+  (cd "plugins/$plugin" && npm pack --dry-run --json)
 done
 npm --prefix packages/dsh-session-list run test:clients
 ```
 
-`test:clients` 使用两个已构建的客户端和列表视图的实际筛选函数，搭配 Cordis、SlotCore、内存 React 组件和模拟目录。
+`test:clients` 要求预先构建常驻、归档、切换、引用、草稿、副标题、
+标题历史与标题标签八份客户端，并准备好列表视图的源码依赖。
+[交接测试](../test/clients.mts)使用 Cordis、SlotCore 和内存中的 React 组件，检查两种启停次序、引用释放与普通列表筛选。
+[扩展测试](../test/extensions.mts)检查实际登记的行组件、旧标题服务和标题标签的轮询切换。
+目录、授权和网络请求均由测试提供。
 页面中的视觉、焦点、手势、触屏操作与第三方专属样式仍需在实际界面确认。
