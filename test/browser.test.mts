@@ -1,0 +1,294 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { create, act } from 'react-test-renderer'
+import { browserProps, fixture, SERVICE, settle } from './fixture.mts'
+
+// In-memory React component tests. Use the real DSH tree derivations and row components,
+// replacing DOM refs, scheduling and visual primitives with small probes.
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+const frames = new Map<number, () => void>()
+let nextFrame = 0
+globalThis.requestAnimationFrame = fn => { frames.set(++nextFrame, fn); return nextFrame }
+globalThis.cancelAnimationFrame = id => frames.delete(id)
+async function frame() {
+  await act(async () => {
+    for (const [id, fn] of [...frames]) { frames.delete(id); fn() }
+  })
+}
+
+async function setup(t, mode = 'workspace-tree', filter = 'default', role = 'archive') {
+  const f = fixture()
+  const remove = f.host()
+  const stop = f.mount(role)
+  const data = browserProps(f, mode, filter)
+  let tree
+  const scrolled = []
+  await act(async () => {
+    tree = create(data.render(), {
+      createNodeMock(node) {
+        const key = node.props['data-row-key']
+        if (key) return { scrollIntoView(opts) { scrolled.push([key, opts]) } }
+        return null
+      },
+    })
+  })
+  t.after(async () => {
+    await act(async () => tree.unmount())
+    assert.equal(f.viewing.size(), 0)
+    assert.equal(frames.size, 0)
+    stop()
+    remove()
+    f.shell()
+  })
+  const item = key => tree.root.findAll(node => node.type === 'div' && node.props['data-row-key'] === key)[0]
+  const row = id => item(`session:${id}`)
+  const rows = () => tree.root.findAll(node => node.type === 'div' && node.props['data-row-key']?.startsWith('session:'))
+  const selected = () => rows().filter(node => node.props['aria-selected']).map(node => node.props['data-row-key'])
+  const ids = () => rows().map(node => node.props['data-row-key'].slice(8))
+  const update = () => act(async () => tree.update(data.render()))
+  const view = async id => { await act(async () => f.viewing.set(id)); await frame() }
+  return { ...f, ...data, item, row, ids, selected, scrolled, update, view, tree, stop }
+}
+
+for (const mode of ['workspace', 'workspace-tree', 'flat']) {
+  test(`${mode}: viewing an archive bypasses hidden archives and paging only for that row`, async t => {
+    const f = await setup(t, mode)
+    const scope = f.winner().inject().ordinaryListScope
+    const initial = f.ids()
+    assert.equal(f.row('a'), undefined)
+    await f.view('a')
+    assert.deepEqual(f.selected(), ['session:a'])
+    assert.equal(f.ids().filter(id => id === 'a').length, 1)
+    assert.ok(f.row('chat-62'), 'the target is past the automatic limit of 50')
+    assert.equal(f.row('b'), undefined)
+    assert.equal(f.row('stray'), undefined)
+    assert.equal(f.row('a').props.draggable, false)
+    assert.match(f.row('a').props.className, /archived/)
+    assert.match(f.row('a').props.className, /selected/)
+    assert.equal(f.row('a').props['aria-description'], 'Read archive')
+    assert.equal(scope.getSnapshot().viewingArchiveId, 'a')
+    assert.equal(scope.getSnapshot().archiveFilter, 'default')
+    if (mode === 'workspace-tree') assert.equal(f.item('workspace:parent').props['aria-expanded'], true)
+    assert.deepEqual(f.scrolled, [['session:a', { block: 'nearest' }]])
+    f.sessions.byId['chat-1'].running = true
+    await f.update()
+    await frame()
+    assert.equal(f.scrolled.length, 1, 'status updates must not steal the scroll position')
+    await f.view('b')
+    assert.equal(f.row('a'), undefined)
+    assert.deepEqual(f.selected(), ['session:b'])
+    await f.view('stray')
+    assert.deepEqual(f.selected(), ['session:stray'])
+    assert.equal(f.row('b'), undefined)
+    if (mode !== 'flat') assert.equal(f.item('workspace:').props['aria-expanded'], true)
+    await f.view(null)
+    assert.deepEqual(f.ids(), initial)
+    assert.equal(scope.getSnapshot().viewingArchiveId, null)
+    assert.deepEqual(f.scrolled.map(([key]) => key), ['session:a', 'session:b', 'session:stray'])
+    assert.deepEqual(f.writes, [])
+    assert.deepEqual(f.nativeOpens, [])
+    assert.deepEqual(f.archiveOpens, [])
+    assert.deepEqual(f.sessions.byId.live.retainedBy, { mainView: 1 })
+  })
+}
+
+test('selection follows current filters and explicit folds without persisting the reveal or page size', async t => {
+  const f = await setup(t, 'workspace-tree', 'show')
+  await f.view('a')
+  await act(async () => f.item('workspace:nested').props.onClick())
+  assert.equal(f.row('a'), undefined)
+  assert.deepEqual(f.writes, [['nested', false]])
+  await f.view('b')
+  assert.deepEqual(f.selected(), ['session:b'])
+  f.stored.groupExpansion = { parent: true, nested: true }
+  await f.view(null)
+  assert.equal(f.ids().includes('chat-62'), false)
+  assert.equal(f.row('b'), undefined)
+  await f.view('a')
+  f.stored.archivedFilter = 'only'
+  await f.update()
+  assert.deepEqual(f.ids(), ['a', 'b'])
+  await f.view(null)
+  assert.deepEqual(f.ids(), ['a', 'b'])
+  assert.deepEqual(f.selected(), [])
+  assert.deepEqual(f.writes, [['nested', false]])
+})
+
+test('empty, subsidiary, deleted, unarchived and stale ids never gain an archive exception', async t => {
+  const f = await setup(t, 'flat')
+  for (const id of ['side', 'child', 'blank', 'missing', 'live']) {
+    await f.view(id)
+    assert.equal(f.winner().inject().ordinaryListScope.getSnapshot().viewingArchiveId, null)
+    assert.deepEqual(f.selected(), [])
+  }
+  await f.view('a')
+  f.workspaces.archivedSessionIds = f.workspaces.archivedSessionIds.filter(id => id !== 'a')
+  await f.update()
+  assert.equal(f.row('a').props.draggable, true)
+  assert.deepEqual(f.selected(), [])
+  await f.view('b')
+  f.sessions.byId = { ...f.sessions.byId }
+  delete f.sessions.byId.b
+  await f.update()
+  assert.equal(f.row('b'), undefined)
+  assert.equal(f.winner().inject().ordinaryListScope.getSnapshot().viewingArchiveId, null)
+})
+
+test('native click and keyboard gestures route through the optional viewer and respect row action boundaries', async t => {
+  const f = await setup(t, 'flat', 'show', 'watched')
+  assert.equal(f.row('watched'), undefined)
+  assert.equal(f.row('a').props['aria-description'], 'toast.archivedNotOpenable')
+  f.row('a').props.onClick()
+  assert.deepEqual(f.failed, ['toast'])
+  let withdraw
+  await act(async () => { withdraw = f.ctx.provide(SERVICE, f.viewer); await settle() })
+  assert.equal(f.row('a').props['aria-description'], 'Read archive')
+  await act(async () => f.row('a').props.onClick())
+  const target = {}
+  for (const key of ['Enter', ' ']) {
+    await act(async () => f.row('b').props.onKeyDown({ key, target, currentTarget: target, preventDefault() {} }))
+  }
+  f.row('b').props.onKeyDown({ key: 'Enter', target: {}, currentTarget: target })
+  const action = f.row('b').findByProps({ name: `dsh-session-list.watched.sidebar.workspaces.session.row.action` })
+  let stopped = false
+  action.parent.parent.props.onClick({ stopPropagation() { stopped = true } })
+  assert.equal(stopped, true)
+  assert.deepEqual(f.archiveOpens, ['a', 'b', 'b'])
+  assert.deepEqual(f.nativeOpens, [])
+  f.row('live').props.onClick()
+  assert.deepEqual(f.nativeOpens, ['live'])
+  assert.equal(f.viewing.size(), 1)
+  await act(async () => { withdraw(); await settle() })
+  assert.equal(f.viewing.size(), 0)
+  assert.deepEqual(f.selected(), [])
+  assert.equal(f.winner().inject().ordinaryListScope.getSnapshot().viewingArchiveId, null)
+  f.row('a').props.onClick()
+  assert.deepEqual(f.failed, ['toast', 'toast'])
+})
+
+test('search stays open after refusal and closes only after an accepted archive request', async t => {
+  const f = await setup(t, 'flat', 'only')
+  const input = () => f.tree.root.findByType('input')
+  const result = () => f.tree.root.findAll(node => node.type === 'div' && node.props.role === 'treeitem')[0]
+  await act(async () => input().props.onChange({ target: { value: 'Orchid' } }))
+  assert.equal(result().props['aria-description'], 'Read archive')
+  const open = f.viewer.open
+  for (const refuse of [() => false, () => { throw Error('unavailable') }]) {
+    f.viewer.open = refuse
+    await act(async () => result().props.onClick())
+    assert.equal(input().props.value, 'Orchid')
+  }
+  assert.deepEqual(f.failed, ['toast', 'toast'])
+  f.viewer.open = open
+  await act(async () => result().props.onClick())
+  await frame()
+  assert.equal(input().props.value, '')
+  assert.deepEqual(f.archiveOpens, ['a'])
+  assert.deepEqual(f.nativeOpens, [])
+  assert.deepEqual(f.selected(), ['session:a'])
+  assert.deepEqual(f.scrolled, [['session:a', { block: 'nearest' }]])
+})
+
+test('only readable archives announce the view command, and Restore is a separate operation', async t => {
+  const f = await setup(t, 'flat', 'only')
+  f.denied.add('a/session/events')
+  f.denied.add('b/session/follow')
+  await f.update()
+  assert.equal(f.row('a').props['aria-description'], 'toast.archivedNotOpenable')
+  assert.equal(f.row('b').props['aria-description'], 'toast.archivedNotOpenable')
+  assert.equal(f.row('stray').props['aria-description'], 'Read archive')
+  f.workspaces.phase = 'pending'
+  await f.update()
+  assert.equal(f.row('stray').props['aria-description'], 'toast.archivedNotOpenable')
+  f.workspaces.phase = 'ready'
+  await f.update()
+  assert.equal(f.row('stray').props['aria-description'], 'Read archive')
+  await act(async () => f.tree.root.findByType('input').props.onChange({ target: { value: 'Orchid' } }))
+  const result = f.tree.root.findByProps({ role: 'treeitem' })
+  assert.equal(result.props['aria-description'], 'toast.archivedNotOpenable')
+  let stopped = false
+  await act(async () => result.findByType('button').props.onClick({ stopPropagation() { stopped = true } }))
+  assert.equal(stopped, true)
+  assert.deepEqual(f.restores, ['a'])
+  assert.deepEqual(f.archiveOpens, [])
+  assert.deepEqual(f.nativeOpens, [])
+})
+
+test('external selection during search waits until the ordinary list is ready and respects manual order', async t => {
+  const f = await setup(t, 'flat')
+  const order = ['chat-0', 'b', 'live', 'a', 'chat-1']
+  f.stored.orderBy = 'manual'
+  f.stored.sessionOrderByAccount = { __flat_session_order__: order }
+  await f.update()
+  const input = () => f.tree.root.findByType('input')
+  await act(async () => input().props.onChange({ target: { value: 'Orchid' } }))
+  await f.view('a')
+  assert.equal(input().props.value, 'Orchid')
+  assert.equal(f.tree.root.findAllByProps({ role: 'treeitem' }).length, 0)
+  f.workspaces.state = 'loading'
+  await act(async () => input().props.onKeyDown({ key: 'Escape' }))
+  await frame()
+  assert.deepEqual(f.scrolled, [])
+  f.workspaces.state = 'ready'
+  await f.update()
+  await frame()
+  assert.deepEqual(f.scrolled, [['session:a', { block: 'nearest' }]])
+  assert.deepEqual(f.ids().slice(0, 4), ['chat-0', 'live', 'a', 'chat-1'])
+  await f.view(null)
+  assert.deepEqual(f.selected(), ['session:live'])
+  assert.deepEqual(f.ids().slice(0, 3), ['chat-0', 'live', 'chat-1'])
+  assert.deepEqual(order, ['chat-0', 'b', 'live', 'a', 'chat-1'])
+  assert.deepEqual(f.writes, [])
+})
+
+test('a switch or exit before the next frame cancels an obsolete scroll', async t => {
+  const f = await setup(t, 'workspace-tree', 'show')
+  await act(async () => f.viewing.set('a'))
+  await act(async () => f.viewing.set('b'))
+  await frame()
+  assert.deepEqual(f.selected(), ['session:b'])
+  assert.deepEqual(f.scrolled, [['session:b', { block: 'nearest' }]])
+  await act(async () => f.viewing.set('a'))
+  await act(async () => f.viewing.set(null))
+  await frame()
+  assert.equal(f.scrolled.length, 1)
+  assert.deepEqual(f.writes, [])
+  assert.equal(f.item('workspace:parent').props['aria-expanded'], false)
+})
+
+test('the winning scope only notifies on partition, filter or selection changes', async t => {
+  const f = await setup(t, 'flat')
+  const scope = f.winner().inject().ordinaryListScope
+  const seen = []
+  const stop = scope.subscribe(() => seen.push(scope.getSnapshot()?.viewingArchiveId))
+  await f.view('a')
+  await f.view('a')
+  await f.update()
+  await f.view('b')
+  await f.view(null)
+  assert.deepEqual(seen, ['a', 'b', null])
+  stop()
+})
+
+test('switching providers repositions the same archive without a second open', async t => {
+  const f = await setup(t, 'flat')
+  const withdraw = f.ctx.provide(SERVICE, f.viewer)
+  await act(async () => f.viewer.open('a'))
+  await frame()
+  const stop = f.mount('watched')
+  await settle()
+  await f.update()
+  await frame()
+  assert.equal(f.row('watched'), undefined)
+  assert.deepEqual(f.selected(), ['session:a'])
+  stop()
+  await settle()
+  await f.update()
+  await frame()
+  assert.ok(f.row('watched'))
+  assert.deepEqual(f.selected(), ['session:a'])
+  assert.equal(f.scrolled.length, 3)
+  assert.equal(f.viewing.size(), 1)
+  assert.deepEqual(f.archiveOpens, ['a'])
+  withdraw()
+})

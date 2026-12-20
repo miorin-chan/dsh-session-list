@@ -1,0 +1,144 @@
+import { useMemo } from 'react'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+import type { WorkspaceBrowserInjected } from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type { createWorkspaceViewStore } from '@deepseek-ai/dsh-client-ui-workspace/src/client/stores.ts'
+import { archiveSource } from './archive'
+import type { MountSessionList } from './contract'
+import { createOrdinaryListScope } from './ordinary-list-scope'
+import { mountRowSlots, rowChildren, rowRenderer, ROW_STYLES, type RowSlotProps } from './row-slots'
+import { noSection } from './section'
+import { isTitleHistorySearch, type HistorySearch } from './sidebar-search'
+import { WorkspaceBrowser, type BrowserProps } from './WorkspaceBrowser'
+
+const BROWSER = 'sidebar.workspaces'
+const PRIORITY = { watched: -2, archive: -1 } as const
+type Role = keyof typeof PRIORITY
+
+// @deepseek-ai/dsh-client-ui-workspace 0.3.0-rc.4, src/client/index.ts, browserInjected and viewStore.
+const ACTIONS = [
+  'settleWorkspaceAction', 'startSession', 'open', 'searchSessions', 'requestSessionRename', 'notifyArchivedNotOpenable',
+  'renameWorkspace', 'deleteWorkspace', 'insertWorkspaceBefore', 'unarchiveSession', 'createWorkspace',
+  'requestSearch', 'requestAddWorkspace', 'closeAddWorkspace', 'setDirectoryBusy',
+] as const satisfies readonly (keyof WorkspaceBrowserInjected)[]
+const HOOKS = [
+  'workspaceActionRequest', 'contextMenuOpener', 'directoryFlow', 'hostInfo', 'workspaceShortcuts', 'shortcuts',
+] as const satisfies readonly (keyof WorkspaceBrowserInjected['hooks'])[]
+
+export function workspaceBinding(entry: StoredEntry | undefined) {
+  if (entry?.locale !== 'workspace' || (entry.options.priority ?? 0) !== 0
+    || entry.children?.['sidebar.workspaces.directoryFlow']?.kind !== 'single') return
+  const { store } = entry
+  if (!store || typeof store !== 'object' || store.spec?.persist !== 'dsh.workspace.view.v5' || typeof store.create !== 'function') return
+  const injected = entry.inject?.() as Partial<WorkspaceBrowserInjected> | undefined
+  if (!injected || typeof injected.searchResultLimit !== 'number' || !Number.isSafeInteger(injected.searchResultLimit)
+    || injected.searchResultLimit < 1
+    || ACTIONS.some(name => typeof injected[name] !== 'function')
+    || HOOKS.some(name => {
+      const hook = injected.hooks?.[name]
+      return typeof hook?.getSnapshot !== 'function' || typeof hook.subscribe !== 'function'
+    })) return
+  return { store: store as ReturnType<typeof createWorkspaceViewStore>, injected: injected as WorkspaceBrowserInjected }
+}
+
+type ListProps = Omit<BrowserProps, 'renderSlot' | 'renderSectionSlot' | '__renders'> & RowSlotProps & {
+  role: Role
+  styles: string
+}
+
+function SessionList({ role, styles, renderSlot, __renders, ...props }: ListProps) {
+  const ordinary = useMemo(() => rowRenderer(role, renderSlot), [role, renderSlot])
+  const top = useMemo(() => rowRenderer(role, renderSlot, 'watched'), [role, renderSlot])
+  return <>
+    <style>{styles}</style>
+    <WorkspaceBrowser key={role} {...props} renderSlot={ordinary} renderSectionSlot={top} />
+  </>
+}
+
+/** The sibling is bundled separately. Its child declarations identify it across module instances. */
+function compatibleNeighbor(entry: StoredEntry, role: Role) {
+  const sibling = role === 'archive' ? 'watched' : 'archive'
+  return entry.options.priority === PRIORITY[sibling]
+    && Object.keys(rowChildren(sibling)).every(key => entry.children?.[key]?.kind === 'list')
+}
+
+/** Bind to the native entry even when the sibling shadows it. Never wrap the current winner. */
+export const mountSessionList: MountSessionList = (ctx, options) => {
+  const { slots } = ctx
+  if (typeof slots?.entries !== 'function' || typeof slots.subscribe !== 'function'
+    || typeof slots.entriesOfSlot !== 'function' || typeof slots.spec !== 'function') return () => {}
+  const { role, searchTimedOut } = options
+  const styles = options.styles + ROW_STYLES
+  const archive = archiveSource(ctx, role === 'archive' ? options.viewer : undefined)
+  const section = role === 'watched' ? options.section : noSection
+  const searchHistory: HistorySearch = (query, signal, filter) => {
+    const candidate: unknown = ctx.get('sessionTitleHistorySearch')
+    if (isTitleHistorySearch(candidate)) return candidate.searchHistory(query, signal, filter)
+  }
+  let mounted: { native: StoredEntry; dispose: () => void } | undefined
+  let failed: StoredEntry | undefined
+  let updating = false
+  let stopped = false
+  let warned = false
+  function reconcile() {
+    if (stopped || updating) return
+    updating = true
+    let native: StoredEntry | undefined
+    try {
+      const entries = slots.entries(BROWSER)
+      native = entries.find(entry => (entry.options.priority ?? 0) === 0)
+      const own = entries.find(entry => entry.options.priority === PRIORITY[role] && entry.component === SessionList)
+      const conflict = entries.some(entry => entry !== own && (entry.options.priority ?? 0) < 0 && !compatibleNeighbor(entry, role))
+      if (!conflict && mounted && mounted.native === native && own) return
+      mounted?.dispose()
+      mounted = undefined
+      if (!native || conflict) { failed = undefined; return }
+      // Rolling a partial mount back also dirties the parent slot. Wait for a
+      // new host binding instead of repeatedly registering the same broken one.
+      if (native === failed) return
+      failed = undefined
+      const binding = workspaceBinding(native)
+      if (!binding) {
+        if (!warned) console.warn('[dsh-session-list] Incompatible workspace browser. Keeping the host list.')
+        warned = true
+        return
+      }
+      const ordinaryListScope = createOrdinaryListScope()
+      const unmount = slots.register({
+        name: BROWSER, priority: PRIORITY[role], children: rowChildren(role), locale: 'workspace', store: binding.store,
+        inject: () => ({ ...binding.injected, role, styles, archive, section, ordinaryListScope, searchHistory, searchTimedOut }),
+      }, SessionList)
+      let stopRows: (() => void) | undefined
+      let stopMenu: (() => void) | undefined
+      const dispose = () => {
+        ordinaryListScope.publish(undefined)
+        stopMenu?.()
+        stopRows?.()
+        unmount()
+      }
+      try {
+        stopRows = mountRowSlots(ctx, role)
+        if (role === 'watched') stopMenu = options.mountMenu()
+        mounted = { native, dispose }
+      } catch (error) {
+        dispose()
+        throw error
+      }
+    } catch (error) {
+      failed = native
+      if (!warned) console.warn('[dsh-session-list] Could not bind the workspace browser.', error)
+      warned = true
+    } finally {
+      updating = false
+    }
+  }
+  const stop = slots.subscribe(BROWSER, reconcile)
+  reconcile()
+  return () => {
+    if (stopped) return
+    stopped = true
+    stop()
+    mounted?.dispose()
+    archive.dispose()
+  }
+}
