@@ -6,10 +6,9 @@ export function isListView(value: unknown): value is ListView {
   return typeof value === 'string' && Object.hasOwn(NEXT_LIST_VIEW, value)
 }
 
-/** The Atlas settings page can configure these flags without loading either client. */
+/** The Atlas settings page can configure this flag without loading the client. */
 export const LIST_PREFERENCE_KEYS = {
   hide: 'dsh.session-list-toggle.hide-list.v1',
-  countSearch: 'dsh.collapsed-sidebar-status.use-switcher.v1',
 } as const
 
 export type ListFlagKey = (typeof LIST_PREFERENCE_KEYS)[keyof typeof LIST_PREFERENCE_KEYS]

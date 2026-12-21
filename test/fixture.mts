@@ -96,6 +96,7 @@ export function fixture() {
   const shell = slots.register({ name: 'root', children: {
     [BROWSER]: single, main: keyed, 'contextMenu.icon': keyed, 'plugins.bundle.config': keyed, 'shell.overlay': list,
     'conversation.input.overlay': list, 'conversation.session.header.actions': list,
+    'conversation.session.header.utilities': list,
     'conversation.chat.user-actions': list, 'conversation.chat.assistant-actions': list,
     'conversation.chat.turnTail': list, 'conversation.hero.workspace': single,
   } }, empty)

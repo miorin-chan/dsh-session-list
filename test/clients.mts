@@ -39,6 +39,7 @@ for (const first of ['archive', 'watched']) {
       },
     })
     ctx.provide('workspaces', { list: source(data.workspaces) })
+    ctx.provide('uiWorkspace', { openSession() {} })
     ctx.provide('remoteAccess', { source: () => permission })
     ctx.provide('layout', { panelInfo, selectPanel(activePanelId) {
       viewing.set(activePanelId)
