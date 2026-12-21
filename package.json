@@ -36,10 +36,9 @@
     "DESIGN.md",
     "CHANGELOG.md",
     "LICENSE",
+    "THIRD-PARTY-NOTICES.md",
     "docs/README.md",
-    "docs/ecosystem.md",
-    "LICENSE.deepseek-harness",
-    "LICENSE.clsx"
+    "docs/ecosystem.md"
   ],
   "scripts": {
     "build": "node scripts/build.mts",

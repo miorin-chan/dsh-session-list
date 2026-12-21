@@ -1,7 +1,7 @@
 /**
  * Adapted from @deepseek-ai/dsh-client-ui-workspace 0.2.2-rc.5,
  * src/client/rows/WorkspaceBrowser.tsx (WorkspaceBrowser, SessionTree, FlatList).
- * Copyright (c) 2026 DeepSeek. See LICENSE.deepseek-harness.
+ * Copyright (c) 2026 DeepSeek. See THIRD-PARTY-NOTICES.md.
  *
  * Based on @miorin/dsh-watched-sessions d14560c, src/client/upstream/WorkspaceBrowser.tsx.
  * Static imports below use @deepseek-ai/dsh-client-ui-workspace 0.3.0-rc.4.

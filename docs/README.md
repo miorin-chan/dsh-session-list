@@ -91,7 +91,7 @@ ACP 提供方通过自己的 `inject().catalog` 暴露 `ConversationCatalog`。
 构建时静态引入当前版本 DSH 的上游源码（`tree.ts`、`Rows.tsx`、`WorkspaceDialogs.tsx` 和相关样式）。
 菜单、工作区选择器、语言、视图状态和打开命令由宿主提供。
 升级时核对上述来源、行操作的属性及触屏样式。
-使用方随包保留[共享库](../LICENSE)、[DeepSeek](../LICENSE.deepseek-harness)和 [clsx](../LICENSE.clsx)的许可。
+第三方版权与许可声明统一维护在 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)。
 
 直接使用方在 `devDependencies` 中指定 `"@miorin/dsh-session-list": "link:../../packages/dsh-session-list"`。
 三个浏览区构建时内联 TypeScript 和 CSS，保留宿主提供的 React 与原生基础控件。
