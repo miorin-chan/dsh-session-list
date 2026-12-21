@@ -4,6 +4,17 @@
   "description": "Shared DSH session browser, sidebar state, search and archive navigation",
   "type": "module",
   "license": "MIT",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "sidebar",
+    "session-list",
+    "react"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "exports": {
     ".": {
       "types": "./src/api.d.ts",
@@ -20,10 +31,13 @@
   },
   "files": [
     "src",
+    "README.md",
+    "README.zh.md",
     "DESIGN.md",
+    "CHANGELOG.md",
+    "LICENSE",
     "docs/README.md",
     "docs/ecosystem.md",
-    "README.zh.md",
     "LICENSE.deepseek-harness",
     "LICENSE.clsx"
   ],
@@ -70,5 +84,17 @@
     "react": "19.3.1",
     "react-test-renderer": "19.3.1",
     "typescript": "5.7.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/miorin-chan/dsh-session-list.git"
+  },
+  "homepage": "https://github.com/miorin-chan/dsh-session-list#readme",
+  "bugs": {
+    "url": "https://github.com/miorin-chan/dsh-session-list/issues"
   }
 }
