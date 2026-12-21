@@ -12,7 +12,7 @@ Plugins that need only session data can import `catalog`, `attention`, `archive`
 These helpers bundle without React, CSS or a runtime dependency on this package.
 Row extensions can register directly with DSH and keep their existing lifecycle.
 
-This workspace package targets DSH `0.3.0-rc.4`. Use Node.js 22.18 or newer and pnpm.
+Use Node.js 22.18 or newer and pnpm.
 Run `pnpm install --frozen-lockfile` here before building consumers, then run `npm run check`.
 Follow the [integration notes](docs/README.md) to rebuild affected clients and run `npm run test:clients`.
 

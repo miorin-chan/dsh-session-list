@@ -87,8 +87,8 @@ ACP 提供方通过自己的 `inject().catalog` 暴露 `ConversationCatalog`。
 
 原生扩展点允许附加行内容，无法同时更改整行点击、当前选中项、隐藏归档筛选和顶部分区。
 浏览区从 `@miorin/dsh-watched-sessions` 的 `d14560c` 提取，
-原适配基于 `@deepseek-ai/dsh-client-ui-workspace@0.2.2-rc.5` 的 `src/client/rows/WorkspaceBrowser.tsx`。
-本次构建锁定 DSH `0.3.0-rc.4`，静态引入该版 `tree.ts`、`Rows.tsx`、`WorkspaceDialogs.tsx` 和相关样式。
+原适配基于 `@deepseek-ai/dsh-client-ui-workspace` 的 `src/client/rows/WorkspaceBrowser.tsx`。
+构建时静态引入当前版本 DSH 的上游源码（`tree.ts`、`Rows.tsx`、`WorkspaceDialogs.tsx` 和相关样式）。
 菜单、工作区选择器、语言、视图状态和打开命令由宿主提供。
 升级时核对上述来源、行操作的属性及触屏样式。
 使用方随包保留[共享库](../LICENSE)、[DeepSeek](../LICENSE.deepseek-harness)和 [clsx](../LICENSE.clsx)的许可。
