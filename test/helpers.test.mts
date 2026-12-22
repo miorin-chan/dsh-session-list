@@ -195,3 +195,19 @@ test('broken history responses leave the first native excerpt and the native pag
   assert.equal(searchHistory('term', new AbortController().signal, 'all'), undefined)
   assert.deepEqual(['all', 'archived', 'unarchived', 'default', null].map(isSearchArchive), [true, true, true, false, false])
 })
+
+test('helper subpath exports resolve to compiled dist .js and .d.ts files', async () => {
+  const { existsSync, readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const root = resolve(import.meta.dirname, '..')
+  const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
+  assert.ok(pkg.files.includes('dist'), 'package.json files must include dist')
+  for (const [subpath, target] of Object.entries(pkg.exports)) {
+    if (subpath === '.' || subpath === './testing') continue
+    assert.equal(typeof target, 'object', `${subpath} should use conditional exports`)
+    assert.match(target.default, /^\.\/dist\/[^/]+\.js$/, `${subpath} default export must be compiled JS`)
+    assert.match(target.types, /^\.\/dist\/[^/]+\.d\.ts$/, `${subpath} types export must be compiled .d.ts`)
+    assert.ok(existsSync(resolve(root, target.default)), `${target.default} must exist`)
+    assert.ok(existsSync(resolve(root, target.types)), `${target.types} must exist`)
+  }
+})

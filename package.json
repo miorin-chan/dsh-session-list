@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-session-list",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Shared DSH session browser, sidebar state, search and archive navigation",
   "type": "module",
   "license": "MIT",
@@ -20,16 +20,38 @@
       "types": "./src/api.d.ts",
       "default": "./src/index.ts"
     },
-    "./archive": "./src/archive-service.ts",
-    "./attention": "./src/attention.ts",
-    "./catalog": "./src/catalog.ts",
-    "./drafts": "./src/drafts.ts",
-    "./preferences": "./src/preferences.ts",
-    "./scope": "./src/scope.ts",
-    "./search": "./src/sidebar-search.ts",
+    "./archive": {
+      "types": "./dist/archive-service.d.ts",
+      "default": "./dist/archive-service.js"
+    },
+    "./attention": {
+      "types": "./dist/attention.d.ts",
+      "default": "./dist/attention.js"
+    },
+    "./catalog": {
+      "types": "./dist/catalog.d.ts",
+      "default": "./dist/catalog.js"
+    },
+    "./drafts": {
+      "types": "./dist/drafts.d.ts",
+      "default": "./dist/drafts.js"
+    },
+    "./preferences": {
+      "types": "./dist/preferences.d.ts",
+      "default": "./dist/preferences.js"
+    },
+    "./scope": {
+      "types": "./dist/scope.d.ts",
+      "default": "./dist/scope.js"
+    },
+    "./search": {
+      "types": "./dist/sidebar-search.d.ts",
+      "default": "./dist/sidebar-search.js"
+    },
     "./testing": "./src/testing.ts"
   },
   "files": [
+    "dist",
     "src",
     "README.md",
     "README.zh.md",
@@ -42,6 +64,7 @@
   ],
   "scripts": {
     "build": "node scripts/build.mts",
+    "prepare": "npm run build 1>&2",
     "test": "node --test test/*.test.mts",
     "test:clients": "node --test test/clients.mts test/extensions.mts",
     "typecheck": "tsc -p tsconfig.json",
@@ -51,18 +74,20 @@
     "react": ">=19 <20"
   },
   "dependencies": {
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-api-session-controller": "0.3.0-rc.4",
     "@deepseek-ai/dsh-api-workspace-controller": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-ui-sidebar": "0.3.0-rc.4",
     "@deepseek-ai/dsh-client-ui-workspace": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.4",
     "@deepseek-ai/dsh-util-text-search": "0.3.0-rc.4",
     "@deepseek-ai/dsh-util-values": "0.3.0-rc.4",
     "@deepseek-ai/dsh-util-workspace-path": "0.3.0-rc.4",
     "clsx": "2.1.1"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.1",
     "@deepseek-ai/dsh-api-remote-access": "0.3.0-rc.4",
     "@deepseek-ai/dsh-api-remotes": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-api-session-controller": "0.3.0-rc.4",
     "@deepseek-ai/dsh-client-connection": "0.3.0-rc.4",
     "@deepseek-ai/dsh-client-locale": "0.3.0-rc.4",
     "@deepseek-ai/dsh-client-shortcuts": "0.3.0-rc.4",
@@ -74,9 +99,7 @@
     "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.4",
     "@deepseek-ai/dsh-client-ui-session": "0.3.0-rc.4",
     "@deepseek-ai/dsh-client-ui-session-status": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-client-ui-sidebar": "0.3.0-rc.4",
     "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-session": "0.3.0-rc.4",
     "@types/node": "22.20.5",
     "@types/react": "19.3.3",
     "esbuild": "0.28.2",

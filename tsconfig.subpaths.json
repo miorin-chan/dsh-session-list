@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "allowImportingTsExtensions": false
+  },
+  "include": [
+    "src/archive-service.ts",
+    "src/attention.ts",
+    "src/catalog.ts",
+    "src/drafts.ts",
+    "src/preferences.ts",
+    "src/scope.ts",
+    "src/sidebar-search.ts"
+  ]
+}
