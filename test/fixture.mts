@@ -107,7 +107,7 @@ export function fixture() {
   const failed: string[] = []
   const actions = Object.fromEntries([
     'settleWorkspaceAction', 'startSession', 'open', 'searchSessions', 'requestSessionRename', 'notifyArchivedNotOpenable',
-    'renameWorkspace', 'deleteWorkspace', 'insertWorkspaceBefore', 'unarchiveSession', 'createWorkspace',
+    'deleteWorkspace', 'insertWorkspaceBefore', 'unarchiveSession', 'createWorkspace',
     'requestSearch', 'requestAddWorkspace', 'closeAddWorkspace', 'setDirectoryBusy',
   ].map(name => [name, empty]))
   actions.open = id => { nativeOpens.push(id) }

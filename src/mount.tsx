@@ -18,10 +18,10 @@ const PRIORITY = { watched: -2, archive: -1, acp: -0.5 } as const satisfies Reco
 const roles = Object.keys(PRIORITY) as Role[]
 type Role = keyof typeof PRIORITY
 
-// @deepseek-ai/dsh-client-ui-workspace 0.3.0-rc.4, src/client/index.ts, browserInjected and viewStore.
+// @deepseek-ai/dsh-client-ui-workspace 0.4.0-alpha.1, src/client/index.ts, browserInjected and viewStore.
 const ACTIONS = [
   'settleWorkspaceAction', 'startSession', 'open', 'searchSessions', 'requestSessionRename', 'notifyArchivedNotOpenable',
-  'renameWorkspace', 'deleteWorkspace', 'insertWorkspaceBefore', 'unarchiveSession', 'createWorkspace',
+  'deleteWorkspace', 'insertWorkspaceBefore', 'unarchiveSession', 'createWorkspace',
   'requestSearch', 'requestAddWorkspace', 'closeAddWorkspace', 'setDirectoryBusy',
 ] as const satisfies readonly (keyof WorkspaceBrowserInjected)[]
 const HOOKS = [

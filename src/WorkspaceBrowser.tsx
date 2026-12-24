@@ -4,7 +4,7 @@
  * Copyright (c) 2026 DeepSeek. See THIRD-PARTY-NOTICES.md.
  *
  * Based on @miorin/dsh-watched-sessions d14560c, src/client/upstream/WorkspaceBrowser.tsx.
- * Static imports below use @deepseek-ai/dsh-client-ui-workspace 0.3.0-rc.4.
+ * Static imports below use @deepseek-ai/dsh-client-ui-workspace 0.4.0-alpha.1.
  * The import paths and names identify the upstream files and symbols. The host
  * owns the picker factory, menus, store, and actions. Only row derivation sees
  * the temporary archive projection. Ordering and search use the full catalog.
@@ -988,7 +988,7 @@ export function WorkspaceBrowser({
   open,
   requestSessionRename,
   notifyArchivedNotOpenable,
-  renameWorkspace, useWorkspaceActionRequest, settleWorkspaceAction,
+  useWorkspaceActionRequest, settleWorkspaceAction,
   deleteWorkspace,
   insertWorkspaceBefore,
   unarchiveSession,
@@ -1487,7 +1487,7 @@ export function WorkspaceBrowser({
       </div>
 
       {workspaceActionRequest !== null && <WorkspaceDialogs key={`${workspaceActionRequest.action}/${workspaceActionRequest.workspaceId}`}
-        request={workspaceActionRequest} workspaces={workspaces} renameWorkspace={renameWorkspace} deleteWorkspace={deleteWorkspace}
+        request={workspaceActionRequest} workspaces={workspaces} deleteWorkspace={deleteWorkspace}
         settleWorkspaceAction={settleWorkspaceAction} t={t} />}
     </div>
   )

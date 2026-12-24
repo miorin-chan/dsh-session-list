@@ -132,6 +132,13 @@ test('late host, host replacement, competing providers and malformed bindings le
   assert.equal(f.slots.entries(BROWSER).length, 1)
   assert.equal(f.menus(), 0)
   invalid()
+  const missingAction = f.host({
+    inject: () => ({ ...f.actions, deleteWorkspace: undefined, hooks: f.hooks, searchResultLimit: 20 }),
+  })
+  await settle()
+  assert.equal(f.slots.entries(BROWSER).length, 1)
+  assert.equal(f.menus(), 0)
+  missingAction()
   const remove = f.host()
   await settle()
   const before = f.winner()

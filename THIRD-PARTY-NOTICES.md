@@ -7,18 +7,17 @@ The published artifacts bundle third-party code from these packages:
 
 | Package | Version | License | Bundled in | Source |
 | --- | --- | --- | --- | --- |
-| `@deepseek-ai/dsh-api-session-controller` | `0.3.0-rc.4` | MIT | `dist/index.js` | <https://github.com/deepseek-ai/deepseek-harness/tree/main/packages/api/session-controller> |
-| `@deepseek-ai/dsh-api-workspace-controller` | `0.3.0-rc.4` | MIT | `dist/index.js` | <https://github.com/deepseek-ai/deepseek-harness/tree/main/packages/api/workspace-controller> |
-| `@deepseek-ai/dsh-client-ui-workspace` | `0.3.0-rc.4` | MIT | `dist/index.js` | <https://github.com/deepseek-ai/deepseek-harness/tree/main/packages/client/ui-workspace> |
-| `@deepseek-ai/dsh-util-text-search` | `0.3.0-rc.4` | MIT | `dist/index.js` | <https://github.com/deepseek-ai/deepseek-harness/tree/main/packages/util/text-search> |
-| `@deepseek-ai/dsh-util-values` | `0.3.0-rc.4` | MIT | `dist/index.js` | <https://github.com/deepseek-ai/deepseek-harness/tree/main/packages/util/values> |
-| `@deepseek-ai/dsh-util-workspace-path` | `0.3.0-rc.4` | MIT | `dist/index.js` | <https://github.com/deepseek-ai/deepseek-harness/tree/main/packages/util/workspace-path> |
+| `@deepseek-ai/dsh-api-workspace-controller` | `0.4.0-alpha.1` | MIT | `dist/index.js` | <https://github.com/deepseek-ai/deepseek-harness/tree/main/packages/api/workspace-controller> |
+| `@deepseek-ai/dsh-client-ui-workspace` | `0.4.0-alpha.1` | MIT | `dist/index.js` | <https://github.com/deepseek-ai/deepseek-harness/tree/main/packages/client/ui-workspace> |
+| `@deepseek-ai/dsh-util-text-search` | `0.4.0-alpha.1` | MIT | `dist/index.js` | <https://github.com/deepseek-ai/deepseek-harness/tree/main/packages/util/text-search> |
+| `@deepseek-ai/dsh-util-values` | `0.4.0-alpha.1` | MIT | `dist/index.js` | <https://github.com/deepseek-ai/deepseek-harness/tree/main/packages/util/values> |
+| `@deepseek-ai/dsh-util-workspace-path` | `0.4.0-alpha.1` | MIT | `dist/index.js` | <https://github.com/deepseek-ai/deepseek-harness/tree/main/packages/util/workspace-path> |
 | `clsx` | `2.1.1` | MIT | `dist/index.js` | <https://github.com/lukeed/clsx> |
 | `fuzzysort` | `4.0.2` | MIT | `dist/index.js` | <https://github.com/farzher/fuzzysort> |
 
 ### License Texts
 
-#### `@deepseek-ai/dsh-api-session-controller`, `@deepseek-ai/dsh-api-workspace-controller`, `@deepseek-ai/dsh-client-ui-workspace`, `@deepseek-ai/dsh-util-text-search`, `@deepseek-ai/dsh-util-values`, `@deepseek-ai/dsh-util-workspace-path` — MIT
+#### `@deepseek-ai/dsh-api-workspace-controller`, `@deepseek-ai/dsh-client-ui-workspace`, `@deepseek-ai/dsh-util-text-search`, `@deepseek-ai/dsh-util-values`, `@deepseek-ai/dsh-util-workspace-path` — MIT
 
 ```text
 MIT License
