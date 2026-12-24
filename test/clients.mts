@@ -32,6 +32,7 @@ for (const first of ['archive', 'watched']) {
       list: source(data.sessions),
       retain(id, options) {
         assert.equal(id, 'a')
+        assert.equal(options.source, 'mainView')
         assert.deepEqual(options.facets, { conversation: true })
         retains++
         return { ready: Promise.resolve({ session: { getSnapshot: () => ({ openState: 'open' }) } }),
@@ -39,13 +40,16 @@ for (const first of ['archive', 'watched']) {
       },
     })
     ctx.provide('workspaces', { list: source(data.workspaces) })
-    ctx.provide('uiWorkspace', { openSession() {} })
+    ctx.provide('uiWorkspace', { openSession(id) {
+      assert.equal(id, 'a')
+      data.sessions.byId.live.retainedBy = {}
+    } })
+    ctx.provide('conversation', {})
     ctx.provide('remoteAccess', { source: () => permission })
-    ctx.provide('layout', { panelInfo, selectPanel(activePanelId) {
-      viewing.set(activePanelId)
+    ctx.provide('layout', { panelInfo, beginNavigation() {}, selectPanel(activePanelId) {
       panelInfo.set({ activePanelId })
     } })
-    ctx.provide('locale', { register: () => () => {}, bind: () => key => key })
+    ctx.provide('locale', { register: () => () => {}, bind: () => key => key, subscribe: () => () => {} })
     ctx.provide('contextMenus', { register(item) { menu.add(item); return () => menu.delete(item) } })
     const sourceOfList = createOrdinaryListSource(slots)
     const stopSource = sourceOfList.subscribe(() => {})
@@ -153,18 +157,22 @@ test('shipped switcher and reference links follow the same archive panel without
   const permission = source(true)
   const grants = new Set()
   const opened = []
+  const evicted = []
   let retained = 0
   ctx.provide('sessions', { list: source(sessions), retain(id) {
     opened.push(id)
     retained++
     return { ready: Promise.resolve({ session: { getSnapshot: () => ({ openState: 'open' }) } }), release() { retained-- } }
   } })
-  ctx.provide('layout', { panelInfo, selectPanel: activePanelId => panelInfo.set({ activePanelId }) })
-  ctx.provide('locale', { register: () => () => {}, bind: () => key => key })
+  ctx.provide('layout', { panelInfo, beginNavigation() {}, selectPanel: activePanelId => panelInfo.set({ activePanelId }) })
+  ctx.provide('locale', { register: () => () => {}, bind: () => key => key, subscribe: () => () => {} })
   ctx.provide('contextMenus', { register: () => () => {} })
   ctx.provide('workspaces', { list: source(workspaces) })
   ctx.provide('remoteAccess', { source: () => permission })
-  ctx.provide('uiWorkspace', { openSession: () => assert.fail('archive opened as a regular conversation') })
+  ctx.provide('uiWorkspace', { openSession(id) {
+    evicted.push(id)
+    sessions.byId.live.retainedBy = {}
+  } })
   ctx.provide('conversation', {})
   ctx.provide('uiSession', { whenAccess(id, endpoint, allow) {
     assert.equal(id, 'a')
@@ -195,6 +203,7 @@ test('shipped switcher and reference links follow the same archive panel without
   assert.equal(backlinks.open('a', links, 'live'), false)
   assert.equal(switcher.actions.openArchivedSession('b'), false)
   assert.deepEqual(opened, ['a', 'b'])
+  assert.deepEqual(evicted, ['a'])
   off()
   await stopMention()
   await switcher.stop()
