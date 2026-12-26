@@ -42,6 +42,10 @@
    只在隐藏归档时为列表派生一个临时副本，保留目标的归档标记，排除其他归档。
    原生行继续决定灰色外观、拖拽限制和操作区。目标可见时用原生 `onReveal` 滚动一次。
    自动展开和临时增加的可见行数不写入偏好，用户主动折叠仍生效。
+   列表每次更新都会重新派生全部行数据，而大多数行看起来并没有变化。
+   原生会话行因此按显示内容比较，标题、状态和时间文字都相同就跳过渲染。
+   行内的插槽、菜单和权限检查各自订阅，不受影响。
+   跳过渲染的行沿用旧的拖拽回调，所以回调在触发时才读取最新的标记、顺序和常驻分区。
 4. [普通列表快照](../src/ordinary-list-scope.ts)由正在显示的浏览区发布。
    其他插件从 `slots.entriesOfSlot('sidebar.workspaces')[0]` 获取当前登记，通过 `inject()` 读取 `ordinaryListScope`。
    [订阅函数](../src/scope.ts)只跟随当前生效项，交接时释放旧订阅。
@@ -91,6 +95,8 @@ ACP 提供方通过自己的 `inject().catalog` 暴露 `ConversationCatalog`。
 构建时静态引入当前版本 DSH 的上游源码（`tree.ts`、`Rows.tsx`、`WorkspaceDialogs.tsx` 和相关样式）。
 菜单、工作区选择器、语言、视图状态和打开命令由宿主提供。
 升级时核对上述来源、行操作的属性及触屏样式。
+会话行的比较规则写在 `sameSessionRow` 中，它只比较更新时间换算出的时长。
+新版原生行若把 `updatedAt` 或 `now` 用在别处，或宿主在切换语言时不再传入新的 `t`，都要同步修改这条规则。
 第三方版权与许可声明统一维护在 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)。
 
 直接使用方在 `devDependencies` 中指定 `"@miorin/dsh-session-list": "link:../../packages/dsh-session-list"`。
@@ -123,8 +129,8 @@ npm --prefix packages/dsh-session-list run test:clients
 标题历史与标题标签八份客户端，并准备好列表视图的源码依赖。
 [交接测试](../test/clients.mts)使用 Cordis、SlotCore 和内存中的 React 组件，
 检查编译后的常驻与归档插件、动态加入的 ACP 目录、引用释放与普通列表筛选。
-[提供方测试](../test/providers.test.mts)覆盖三方六种顺序，
-[浏览区测试](../test/browser.test.mts)覆盖菜单、定位和接管交接。
+[提供方测试](../test/providers.test.mts)覆盖三方六种顺序，[浏览区测试](../test/browser.test.mts)覆盖菜单、
+定位、接管交接，以及会话行的渲染时机和拖拽。
 [扩展测试](../test/extensions.mts)检查实际登记的行组件、旧标题服务和标题标签的轮询切换。
 目录、授权和网络请求均由测试提供。
 页面中的视觉、焦点、手势、触屏操作与第三方专属样式仍需在实际界面确认。

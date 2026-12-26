@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { createRequire } from 'node:module'
 import { setImmediate as settle } from 'node:timers/promises'
 import { build } from 'esbuild'
-import { createElement } from 'react'
+import { createElement, useSyncExternalStore } from 'react'
 
 const require = createRequire(import.meta.url)
 const modules = new Map()
@@ -22,7 +22,8 @@ const passthrough = ({ children }) => children
 const primitives = new Proxy({
   HoverCard: ({ anchor, content }) => createElement('hover-card', null, anchor, content),
   HoverCardGroup: passthrough, Tooltip: passthrough, AnimatedRows: passthrough,
-  Menu: ({ anchor }) => anchor, MarqueeText: passthrough, relativeTime: () => ({ unit: 'now' }),
+  Menu: ({ anchor }) => anchor, MarqueeText: passthrough,
+  relativeTime: (at, now) => ({ unit: 'minutes', n: Math.floor((now - at) / 60_000) }),
   useHoverMarquee: () => ({}), useRowDragPreview: () => ({}),
 }, { get: (target, key) => target[key] ?? 'svg' })
 
@@ -184,30 +185,36 @@ export function browserProps(f, groupBy = 'workspace-tree', filter = 'default') 
   const restores: string[] = []
   const statuses = new Map()
   const accessChecks: string[] = []
-  const denied = new Set<string>()
+  const denied = source(new Set<string>())
+  let snapshot = sessions
+  // The host binds these once. Updates reach a mounted row through its own subscriptions or through changed props.
+  const host = {
+    wide: true, useHostInfo: select => select({}), useShortcuts: select => select([]),
+    useWorkspaceShortcuts: select => select({ searchRequest: 0, addRequested: false }),
+    useWorkspaces: select => select(workspaces), usePanelInfo: select => select({ activePanelId: f.viewing.getSnapshot() && 'archive' }),
+    useSessions: select => select(snapshot), useDirectoryFlow: select => select(false), useStore: select => select(stored),
+    useContextMenu: () => ({ getTriggerProps: (_target, props) => props }), useContextMenuOpener: select => select(null),
+    useSessionAccess(id, action) {
+      accessChecks.push(id)
+      return !useSyncExternalStore(denied.subscribe, denied.getSnapshot).has(`${id}/${action}`)
+    },
+    useWorkspaceAccess: () => true, useSessionStatus: select => select(statuses),
+    useSectionScroller: () => ({}), useWorkspaceActionRequest: select => select(null),
+    actions: {
+      retainAccountKeys() {}, setGroupExpanded(key, expanded) { writes.push([key, expanded]); stored.groupExpansion[key] = expanded },
+      setArchivedFilter: value => writes.push(value), syncSessionOrders: value => writes.push(value),
+      setSessionOrder: (...args) => writes.push(args),
+    },
+    unarchiveSession: async id => { restores.push(id) },
+    renderSlot: (name, owner) => createElement('extension', { name, id: owner.sessionId }),
+    renderFactorySlot: () => null, t: key => key,
+  }
   const render = () => {
     const winner = f.winner()
     const { hooks, ...injected } = winner.inject()
     // The host publishes a fresh outer snapshot on a list update, stable across hook reads.
-    const snapshot = { ...sessions }
-    return createElement(winner.component, {
-      ...injected, wide: true, useHostInfo: select => select({}), useShortcuts: select => select([]),
-      useWorkspaceShortcuts: select => select({ searchRequest: 0, addRequested: false }),
-      useWorkspaces: select => select(workspaces), usePanelInfo: select => select({ activePanelId: f.viewing.getSnapshot() && 'archive' }),
-      useSessions: select => select(snapshot), useDirectoryFlow: select => select(false), useStore: select => select(stored),
-      useContextMenu: () => ({ getTriggerProps: (_target, props) => props }), useContextMenuOpener: select => select(null),
-      useSessionAccess: (id, action) => { accessChecks.push(id); return !denied.has(`${id}/${action}`) },
-      useWorkspaceAccess: () => true, useSessionStatus: select => select(statuses),
-      useSectionScroller: () => ({}), useWorkspaceActionRequest: select => select(null),
-      actions: {
-        retainAccountKeys() {}, setGroupExpanded(key, expanded) { writes.push([key, expanded]); stored.groupExpansion[key] = expanded },
-        setArchivedFilter: value => writes.push(value), syncSessionOrders: value => writes.push(value),
-        setSessionOrder: (...args) => writes.push(args),
-      },
-      unarchiveSession: async id => { restores.push(id) },
-      renderSlot: (name, owner) => createElement('extension', { name, id: owner.sessionId }),
-      renderFactorySlot: () => null, t: key => key,
-    })
+    snapshot = { ...sessions }
+    return createElement(winner.component, { ...injected, ...host })
   }
-  return { render, stored, workspaces, sessions, writes, restores, statuses, ordinary, denied, accessChecks }
+  return { render, host, stored, workspaces, sessions, writes, restores, statuses, ordinary, denied, accessChecks }
 }

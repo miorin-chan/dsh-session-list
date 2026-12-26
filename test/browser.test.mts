@@ -199,6 +199,106 @@ test('a late catalog follows the winning registration without replacing the brow
   assert.equal(f.winner(), winner)
 })
 
+for (const mode of ['workspace', 'flat']) {
+  test(`${mode}: a list update renders only the rows that look different`, async t => {
+    let now = 300_100
+    t.mock.method(Date, 'now', () => now)
+    const f = await setup(t, mode, 'default', 'acp')
+    const edit = (id, fields) => { f.sessions.byId = { ...f.sessions.byId, [id]: { ...f.sessions.byId[id], ...fields } } }
+    // Each native row checks its access while rendering.
+    const rendered = async (change = () => {}) => {
+      f.accessChecks.length = 0
+      change()
+      await f.update()
+      return [...new Set(f.accessChecks)].sort()
+    }
+    f.stored.groupExpansion = { parent: true, nested: true }
+    edit('chat-4', { updatedAt: 30_000 })
+    await act(async () => f.catalog.set({ items: [conversation('copy', { targetId: 'live' })] }))
+    await f.update()
+    assert.deepEqual(await rendered(), [], 'a new snapshot with the same content')
+    assert.deepEqual(await rendered(() => edit('chat-1', { title: 'Renamed' })), ['chat-1'])
+    assert.deepEqual(await rendered(() => edit('chat-2', { cwd: undefined })), ['chat-2'])
+    assert.deepEqual(await rendered(() => f.statuses.set('chat-3', { running: true })), ['chat-3'])
+    assert.deepEqual(await rendered(() => f.statuses.set('chat-3', { running: true, pendingInteraction: { kind: 'approval' } })), ['chat-3'])
+    assert.deepEqual(await rendered(() => {
+      edit('live', { retainedBy: {} })
+      edit('chat-0', { retainedBy: { mainView: 1 } })
+    }), ['chat-0', 'live'])
+    assert.deepEqual(f.selected(), ['session:chat-0'])
+    assert.deepEqual(await rendered(() => { now = 330_000 }), ['chat-4'], 'only this age reached another minute')
+    assert.deepEqual(await rendered(() => edit('chat-2', { updatedAt: 1000 })), [])
+    assert.ok(f.ids().indexOf('chat-2') < f.ids().indexOf('chat-0'), 'a row can move without rendering')
+    assert.deepEqual(await rendered(() => { f.host.t = key => key }), f.ids().sort(), 'a new language')
+  })
+
+  test(`${mode}: a skipped source row still ends its drag at the latest marker in the latest order`, async t => {
+    const f = await setup(t, mode)
+    f.stored.groupExpansion = { parent: true, nested: true }
+    await f.update()
+    const drag = id => f.tree.root.find(node => node.props.node?.id === id && !!node.props.drag).props.drag
+    const original = globalThis.document
+    globalThis.document = new EventTarget()
+    try {
+      await act(async () => drag('chat-0').start())
+      await act(async () => drag('chat-1').hover('before'))
+      f.accessChecks.length = 0
+      await act(async () => drag('chat-3').hover('after'))
+      assert.deepEqual([...new Set(f.accessChecks)].sort(), ['chat-1', 'chat-3'], 'only the marker moved')
+      const [parent, nested] = f.workspaces.items
+      f.sessions.ids = [...f.sessions.ids, 'late']
+      f.sessions.byId = { ...f.sessions.byId, late: { ...f.sessions.byId.stray, id: 'late', updatedAt: 0 } }
+      f.workspaces.items = [parent, { ...nested, sessionIds: [...nested.sessionIds, 'late'] }]
+      await f.update()
+      await act(async () => drag('chat-0').end(false))
+      assert.equal(f.writes.length, 1)
+      await act(async () => drag('chat-0').start())
+      await act(async () => drag('chat-2').hover('after'))
+      await act(async () => drag('chat-0').end(true))
+      assert.equal(f.writes.length, 1, 'another target took the session')
+    } finally { globalThis.document = original }
+    const [key, ids] = f.writes[0]
+    assert.equal(key, mode === 'flat' ? '__flat_session_order__' : 'nested')
+    assert.deepEqual(ids.filter(id => /^chat-[0-4]$/.test(id)), ['chat-1', 'chat-2', 'chat-3', 'chat-0', 'chat-4'])
+    assert.ok(ids.includes('late'))
+  })
+}
+
+test('the watched section that is current when a list drag ends decides whether the marker counts', async t => {
+  const f = await setup(t, 'flat', 'default', 'watched')
+  const calls = []
+  const section = (name, fields, allowFallback) => ({
+    ...fields, beginList: id => { calls.push([name, 'begin', id]) }, endList: id => { calls.push([name, 'end', id]); return allowFallback },
+  })
+  f.top.drag = section('first', { overTop: false }, true)
+  await f.update()
+  const drag = id => f.tree.root.find(node => node.props.node?.id === id && !!node.props.drag).props.drag
+  const original = globalThis.document
+  globalThis.document = new EventTarget()
+  try {
+    await act(async () => drag('chat-0').start())
+    await act(async () => drag('chat-2').hover('after'))
+    assert.match(f.row('chat-2').props.className, /dropAfter/)
+    f.top.drag = section('second', { overTop: true }, false)
+    await f.update()
+    assert.doesNotMatch(f.row('chat-2').props.className, /dropAfter/)
+    await act(async () => drag('chat-0').end(false))
+  } finally { globalThis.document = original }
+  assert.deepEqual(calls, [['first', 'begin', 'chat-0'], ['second', 'end', 'chat-0']])
+  assert.deepEqual(f.writes, [])
+})
+
+test('a row archived while it is listed opens in the viewer from then on', async t => {
+  const f = await setup(t, 'flat', 'show')
+  await act(async () => f.row('chat-0').props.onClick())
+  f.workspaces.archivedSessionIds = [...f.workspaces.archivedSessionIds, 'chat-0']
+  await f.update()
+  await act(async () => f.row('chat-0').props.onClick())
+  await frame()
+  assert.deepEqual(f.nativeOpens, ['chat-0'])
+  assert.deepEqual(f.archiveOpens, ['chat-0'])
+})
+
 for (const order of ['catalog', 'native']) {
   test(`${order} first: completion swaps the local row for its real target without leaving an exit animation`, async t => {
     const f = await setup(t, 'flat', 'default', 'acp')
@@ -375,9 +475,7 @@ test('search stays open after refusal and closes only after an accepted archive 
 
 test('only readable archives announce the view command, and Restore is a separate operation', async t => {
   const f = await setup(t, 'flat', 'only')
-  f.denied.add('a/session/events')
-  f.denied.add('b/session/follow')
-  await f.update()
+  await act(async () => f.denied.set(new Set(['a/session/events', 'b/session/follow'])))
   assert.equal(f.row('a').props['aria-description'], 'toast.archivedNotOpenable')
   assert.equal(f.row('b').props['aria-description'], 'toast.archivedNotOpenable')
   assert.deepEqual(f.archiveStatus('a'), ['row.archived'])

@@ -10,7 +10,7 @@
  * the temporary archive projection. Ordering and search use the full catalog.
  */
 import {
-  createContext, type ComponentProps, type CSSProperties, type ReactNode, useCallback, useContext, useEffect,
+  createContext, memo, type ComponentProps, type CSSProperties, type ReactNode, useCallback, useContext, useEffect,
   useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
 } from 'react'
 import clsx from 'clsx'
@@ -20,7 +20,7 @@ import {
   IconChevronsUpDownOutlineRegular, IconClockOutlineRegular, IconCloseFillRegular,
   IconFlatListOutlineRegular, IconFolderCloseRegular, IconProjectAddOutlineRegular,
   IconQueueOutlineRegular, IconSearchOutlineRegular, IconSlidersTwoOutlineRegular,
-  IconWorkspaceTreeOutlineRegular, Menu, Tooltip,
+  IconWorkspaceTreeOutlineRegular, Menu, relativeTime, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -75,6 +75,58 @@ function ArchivedRow(props: ComponentProps<typeof SessionNodeItem> | ComponentPr
     : props.t
   return 'node' in props ? <SessionNodeItem {...props} t={t} /> : <SearchResultItem {...props} t={t} />
 }
+
+type SessionRowProps = Omit<ComponentProps<typeof SessionNodeItem>, 'currentId' | 'drag'> & {
+  selected: boolean
+  /** The account whose order a drag of this row changes. */
+  accountKey: string
+  /** A compatible row is being dragged, so this one accepts a drop. */
+  dropActive: boolean
+  dropMarker: 'before' | 'after' | null
+  dragHandlers: SessionDragHandlers
+}
+
+function sameFields(left: object, right: object): boolean {
+  const fields = Object.entries(left)
+  return fields.length === Object.keys(right).length
+    && fields.every(([key, value]) => Object.hasOwn(right, key) && Object.is(value, right[key as keyof typeof right]))
+}
+
+/**
+ * Every list update derives new nodes and reads the clock again, although most rows look the same afterwards.
+ * Compare what a row shows: the fields of its node, with the timestamp read as an age. Other props compare by identity.
+ * That covers a language switch, for which the host passes a new `t`
+ * (@deepseek-ai/dsh-client-ui-renderer 0.4.0-alpha.1, src/client/scoped-slots.tsx, localeSeat).
+ */
+function sameSessionRow(
+  { node: { updatedAt, ...node }, now, ...props }: SessionRowProps,
+  { node: { updatedAt: nextUpdatedAt, ...nextNode }, now: nextNow, ...nextProps }: SessionRowProps,
+): boolean {
+  return sameFields(node, nextNode) && sameFields(props, nextProps)
+    && sameFields(relativeTime(updatedAt, now), relativeTime(nextUpdatedAt, nextNow))
+}
+
+/** Slots, menus and access checks subscribe on their own, so they stay live inside a row that skips an update. */
+const SessionRow = memo(function SessionRow(
+  { selected, accountKey, dropActive, dropMarker, dragHandlers, ...props }: SessionRowProps,
+) {
+  const { node } = props
+  const Row = node.archived ? ArchivedRow : SessionNodeItem
+  return (
+    <Row
+      {...props}
+      currentId={selected ? node.id : undefined}
+      drag={{
+        active: dropActive,
+        marker: dropMarker,
+        start: () => { dragHandlers.start(node, accountKey) },
+        hover: (half) => { dragHandlers.hover(node, half) },
+        drop: (half) => { dragHandlers.drop(node, half) },
+        end: (claimed) => { dragHandlers.end(node, claimed) },
+      }}
+    />
+  )
+}, sameSessionRow)
 
 /**
  * Column slide length (--ds-transition-duration-slow): rail-search focus waits it out —
@@ -273,6 +325,60 @@ function sessionDragOrder(
   return pinCurrentBlank(next, rows.find(row => row.blank)?.id)
 }
 
+interface SessionDragHandlers {
+  start(node: SessionNode, accountKey: string): void
+  hover(node: SessionNode, half: 'before' | 'after'): void
+  drop(node: SessionNode, half: 'before' | 'after'): void
+  end(node: SessionNode, claimed: boolean): void
+}
+
+/**
+ * The session drag of one list. A row that skips an update keeps the handlers of its last render, so every row shares
+ * these, which read the marker, order and watched section of the latest update.
+ * @param place - save the order for a settled drop.
+ */
+function useSessionDrag(
+  watchDrag: SectionState['drag'],
+  place: (drag: DragState, over: NonNullable<DragState['over']>) => void,
+): readonly [DragState | null, SessionDragHandlers] {
+  // Transient drag marker state; the selected mode owns the resulting order.
+  const [drag, setDrag] = useState<DragState | null>(null)
+  const committed = useRef(false)
+  const latest = useRef({ drag, watchDrag, place })
+  useLayoutEffect(() => { latest.current = { drag, watchDrag, place } })
+  const handlers = useMemo<SessionDragHandlers>(() => {
+    const target = (node: SessionNode, half: 'before' | 'after') => ({ id: node.id, half: node.blank ? 'after' as const : half })
+    const commit = (active: DragState, over: NonNullable<DragState['over']>): void => {
+      if (committed.current) return
+      committed.current = true
+      setDrag(null)
+      latest.current.place(active, over)
+    }
+    return {
+      start(node, accountKey) {
+        committed.current = false
+        setDrag({ accountKey, sessionId: node.id, pinned: node.pinned, over: null })
+        latest.current.watchDrag?.beginList(node.id, () => { setDrag(null) })
+      },
+      hover(node, half) {
+        setDrag(active => active === null ? active : { ...active, over: target(node, half) })
+      },
+      drop(node, half) {
+        const active = latest.current.drag
+        if (active !== null) commit(active, target(node, half))
+      },
+      end(node, claimed) {
+        const active = latest.current.drag
+        const allowFallback = latest.current.watchDrag?.endList(node.id) ?? true
+        if (!claimed && allowFallback && active?.over) commit(active, active.over)
+        else setDrag(null)
+        committed.current = false
+      },
+    }
+  }, [])
+  return [drag, handlers]
+}
+
 /** In-flight Workspace-row drag: source identity plus the current marker. */
 interface WorkspaceDragState {
   workspaceId: WorkspaceId
@@ -376,13 +482,8 @@ function SessionTree({
   const [storedWatermarks, setStoredWatermarks] = useState<Readonly<Record<string, number>>>({})
   // Advances on user-driven watermark changes so AnimatedRows settles them; automatic raises animate.
   const [watermarkMotionKey, setWatermarkMotionKey] = useState(0)
-  // Transient drag marker state; the selected mode owns the resulting order.
-  const [drag, setDrag] = useState<DragState | null>(null)
-  const sessionDropCommitted = useRef(false)
   const [workspaceDrag, setWorkspaceDrag] = useState<WorkspaceDragState | null>(null)
   const workspaceDropCommitted = useRef(false)
-  const nativeDragActive = drag !== null || workspaceDrag !== null
-  useNativeDragAcceptance(nativeDragActive)
   const currentGroup = !workspaceReady ? undefined : conversations.current?.group
     ?? (nativeCurrent === undefined ? undefined : owningGroupKey(workspaces, nativeCurrent))
   useEffect(() => {
@@ -466,10 +567,7 @@ function SessionTree({
     return false
   }
   const now = Date.now()
-  const commitSessionDrag = (activeDrag: DragState, over: NonNullable<DragState['over']>): void => {
-    if (sessionDropCommitted.current) return
-    sessionDropCommitted.current = true
-    setDrag(null)
+  const [drag, dragHandlers] = useSessionDrag(watchDrag, (activeDrag, over) => {
     const group = groups.find(candidate => candidate.key === activeDrag.accountKey)
     if (group === undefined) return
     if (over.id === activeDrag.sessionId) return
@@ -480,7 +578,9 @@ function SessionTree({
     const renderedSessions = watermarkRows(group.rows, sessionWatermarks[group.key] ?? SESSION_WATERMARK_BASE).rows
     const nextOrder = sessionDragOrder(accountSessionIds, renderedSessions, activeDrag, over)
     if (nextOrder !== undefined) setSessionOrder(activeDrag.accountKey, nextOrder)
-  }
+  })
+  const nativeDragActive = drag !== null || workspaceDrag !== null
+  useNativeDragAcceptance(nativeDragActive)
   const commitWorkspaceDrag = (
     activeDrag: WorkspaceDragState,
     over: NonNullable<WorkspaceDragState['over']>,
@@ -636,41 +736,11 @@ function SessionTree({
           // Session drag never leaves its browser-local account, and pinned
           // rows reorder only within their leading pinned block.
           const sameGroupDrag = drag !== null && drag.accountKey === group.key
-          const compatibleTarget = sameGroupDrag && drag.pinned === node.pinned
-          const normalizeHalf = (half: 'before' | 'after'): 'before' | 'after' =>
-            node.blank ? 'after' : half
-          const dragProps = {
-            start: () => {
-              sessionDropCommitted.current = false
-              setDrag({ accountKey: group.key, sessionId: node.id, pinned: node.pinned, over: null })
-              watchDrag?.beginList(node.id, () => { setDrag(null) })
-            },
-            active: compatibleTarget,
-            marker: !watchDrag?.overTop && sameGroupDrag && drag.over?.id === node.id ? drag.over.half : null,
-            hover: (half: 'before' | 'after') => {
-            /* v8 ignore next -- narrowing guard: Rows gates hover on `active`, which is false while the drag state is null. */
-              setDrag(d => (d === null ? d : {
-                ...d, over: { id: node.id, half: normalizeHalf(half) },
-              }))
-            },
-            drop: (half: 'before' | 'after') => {
-            /* v8 ignore next -- narrowing guard: Rows gates drop on `active`, which is false while the drag state is null. */
-              if (drag === null) return
-              commitSessionDrag(drag, { id: node.id, half: normalizeHalf(half) })
-            },
-            end: (claimed: boolean) => {
-              const allowFallback = watchDrag?.endList(node.id) ?? true
-              if (!claimed && allowFallback && drag?.over) commitSessionDrag(drag, drag.over)
-              else setDrag(null)
-              sessionDropCommitted.current = false
-            },
-          }
-          const Row = node.archived ? ArchivedRow : SessionNodeItem
           return (
-            <Row
+            <SessionRow
               key={node.id}
               node={node}
-              currentId={conversations.current ? undefined : nativeCurrent}
+              selected={conversations.current === undefined && node.id === nativeCurrent}
               now={now}
               onOpen={open}
               onRenameRequest={onSessionRenameRequest}
@@ -680,7 +750,10 @@ function SessionTree({
               onReveal={node.id === revealSessionId && group.key === revealGroup
                 ? revealSession
                 : undefined}
-              drag={dragProps}
+              accountKey={group.key}
+              dropActive={sameGroupDrag && drag.pinned === node.pinned}
+              dropMarker={!watchDrag?.overTop && sameGroupDrag && drag.over?.id === node.id ? drag.over.half : null}
+              dragHandlers={dragHandlers}
               home={home}
               useSessionAccess={useSessionAccess}
               t={t}
@@ -773,17 +846,12 @@ function FlatList({
       conversations.rows, saved?.[FLAT_SESSION_ORDER_KEY]),
     [list, sessionIds, rowState, statuses, excluded, conversations, saved],
   )
-  const [drag, setDrag] = useState<DragState | null>(null)
-  const dropCommitted = useRef(false)
-  useNativeDragAcceptance(drag !== null)
-  const currentId = conversations.current ? undefined : viewingNativeId ?? ordinaryCurrent(currentRowSessionId(list), excluded, panelActive)
-  const commitDrag = (activeDrag: DragState, over: NonNullable<DragState['over']>): void => {
-    if (dropCommitted.current) return
-    dropCommitted.current = true
-    setDrag(null)
+  const [drag, dragHandlers] = useSessionDrag(watchDrag, (activeDrag, over) => {
     const nextOrder = sessionDragOrder(sessionIds, rows, activeDrag, over)
     if (nextOrder !== undefined) setSessionOrder(FLAT_SESSION_ORDER_KEY, nextOrder)
-  }
+  })
+  useNativeDragAcceptance(drag !== null)
+  const currentId = conversations.current ? undefined : viewingNativeId ?? ordinaryCurrent(currentRowSessionId(list), excluded, panelActive)
   const now = Date.now()
   const empty = rows.length === 0 && excluded.size === 0
   return (
@@ -803,14 +871,11 @@ function FlatList({
           if ('item' in node) return <ConversationRowItem key={node.id} row={node} source={conversations.source}
             selected={node.id === conversations.current?.id} t={t} onReveal={node.id === revealSessionId ? onSessionRevealed : undefined} />
           const active = drag !== null && drag.pinned === node.pinned
-          const normalizeHalf = (half: 'before' | 'after'): 'before' | 'after' =>
-            node.blank ? 'after' : half
-          const Row = node.archived ? ArchivedRow : SessionNodeItem
           return (
-            <Row
+            <SessionRow
               key={node.id}
               node={node}
-              currentId={currentId}
+              selected={node.id === currentId}
               now={now}
               onOpen={open}
               onRenameRequest={onSessionRenameRequest}
@@ -821,29 +886,10 @@ function FlatList({
                 ? revealSession
                 : undefined}
               useSessionAccess={useSessionAccess}
-              drag={{
-                start: () => {
-                  dropCommitted.current = false
-                  setDrag({ accountKey: FLAT_SESSION_ORDER_KEY, sessionId: node.id, pinned: node.pinned, over: null })
-                  watchDrag?.beginList(node.id, () => { setDrag(null) })
-                },
-                active,
-                marker: !watchDrag?.overTop && active && drag.over?.id === node.id ? drag.over.half : null,
-                hover: (half) => {
-                  setDrag(current => current === null ? current : {
-                    ...current, over: { id: node.id, half: normalizeHalf(half) },
-                  })
-                },
-                drop: (half) => {
-                  if (drag !== null) commitDrag(drag, { id: node.id, half: normalizeHalf(half) })
-                },
-                end: (claimed: boolean) => {
-                  const allowFallback = watchDrag?.endList(node.id) ?? true
-                  if (!claimed && allowFallback && drag?.over) commitDrag(drag, drag.over)
-                  else setDrag(null)
-                  dropCommitted.current = false
-                },
-              }}
+              accountKey={FLAT_SESSION_ORDER_KEY}
+              dropActive={active}
+              dropMarker={!watchDrag?.overTop && active && drag.over?.id === node.id ? drag.over.half : null}
+              dragHandlers={dragHandlers}
               home={home}
               t={t}
             />
@@ -1017,8 +1063,7 @@ export function WorkspaceBrowser({
   // Ordering remains live while the rail or search replaces the list body.
   const list = useSessions(state => state)
   const storedWorkspaces = useWorkspaces(state => state.items)
-  // The resolved name, not `t`, is the memo dependency: the bound seat keeps
-  // its identity across a language switch.
+  // Depend on the resolved name: it is the only translation in these titles.
   const defaultWorkspaceName = t('workspace.defaultName')
   const workspaces = useMemo(
     () => storedWorkspaces.map(workspace => ({
@@ -1043,12 +1088,12 @@ export function WorkspaceBrowser({
   const sessionOrderByAccount = useStore(s => s.sessionOrderByAccount)
   // Keep the normal main Session and all ordering inputs intact while reading an archive.
   const viewingArchiveId = visibleArchive(list, archivedSessionIds, selection)
-  const guardedOpen = (id: SessionId): boolean => {
+  const guardedOpen = useCallback((id: SessionId): boolean => {
     if (!archivedSessionIds.includes(id)) { open(id); return true }
     if (archive.open(id)) return true
     notifyArchivedNotOpenable()
     return false
-  }
+  }, [archivedSessionIds, open, archive, notifyArchivedNotOpenable])
   const leaveArchivedOnly = (): void => { actions.setArchivedFilter('default') }
   const workspaceReady = workspacePhase === 'ready' && workspaceStreamState !== 'loading'
   const mainSessionId = currentRowSessionId(list)
@@ -1069,6 +1114,8 @@ export function WorkspaceBrowser({
   )
   const conversations = useMemo(() => projectConversations(catalog, snapshot, list, workspaces, rowState),
     [catalog, snapshot, list, workspaces, rowState])
+  // Each update builds this set again. Rows keep their renderer until a member changes.
+  const targetIds = [...conversations.targets].sort().join()
   const [renderSlot, renderSectionSlot] = useMemo(() => {
     function withDestination(render: BrowserProps['renderSlot']): BrowserProps['renderSlot'] {
       if (!conversations.targets.size) return render
@@ -1079,7 +1126,7 @@ export function WorkspaceBrowser({
       }
     }
     return [withDestination(renderOrdinary), withDestination(renderSection)] as const
-  }, [renderOrdinary, renderSection, conversations.targets])
+  }, [renderOrdinary, renderSection, targetIds])
   const viewingOriginalId = conversations.original && (archivedFilter === 'show'
     || archivedSessionIds.includes(conversations.original) === (archivedFilter === 'only')) ? conversations.original : undefined
   const viewingNativeId = viewingArchiveId ?? viewingOriginalId ?? null
@@ -1307,7 +1354,7 @@ export function WorkspaceBrowser({
     list: display.list, rowState: display.rowState, viewingNativeId, conversations, excluded, watchDrag,
     saved: orderBy === 'manual' ? sessionOrderByAccount : undefined,
     // A takeover exchanges two representations of one row. Skip AnimatedRows' inert exit copy here.
-    workspaceReady, animationResetKey: JSON.stringify([groupBy, orderBy, archivedFilter, [...conversations.targets].sort()]),
+    workspaceReady, animationResetKey: JSON.stringify([groupBy, orderBy, archivedFilter, targetIds]),
     useSessionAccess, useSessionStatus, usePanelInfo, useContextMenu, useContextMenuOpener,
     renderSlot, renderFactorySlot, home, t, open: guardedOpen, onLeaveArchivedOnly: leaveArchivedOnly,
     onSessionRenameRequest: requestSessionRename, setSessionOrder: saveSessionOrder,
