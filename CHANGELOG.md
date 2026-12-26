@@ -2,6 +2,11 @@
 
 All notable changes to `@miorin/dsh-session-list` will be documented in this file.
 
+## 0.2.3 — 2026-12-26
+
+- Remove the deprecated `renameWorkspace` helper to align with the DSH 0.4.0 workspace controller contract.
+- Align the archive viewer client test fixture with the `mainView` contract.
+
 ## 0.2.2 — 2026-12-22
 
 - Emit compiled ESM `.js` and `.d.ts` files under `dist/` for all lightweight helper subpaths
