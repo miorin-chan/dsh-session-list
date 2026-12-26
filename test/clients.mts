@@ -15,7 +15,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 globalThis.requestAnimationFrame = cb => setImmediate(cb)
 globalThis.cancelAnimationFrame = clearImmediate
 window.addEventListener = window.removeEventListener = () => {}
-window.localStorage = { getItem: key => key === 'dsh.watched-sessions.v1' ? '["watched"]' : null }
+window.localStorage = { getItem: key => key === 'dsh.watched-sessions.v1' ? '["watched"]' : null, setItem() {} }
 
 for (const first of ['archive', 'watched']) {
   test(`shipped ${first} first, with a live archive and a watched session`, async () => {

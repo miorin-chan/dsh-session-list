@@ -38,6 +38,8 @@ test('shipped draft and subtitle extensions follow both browsers and release the
   assert.deepEqual([...drafts.getSnapshot()], ['live'])
   const entry = (role, kind) => slots.entriesOfSlot(`${role ? `dsh-session-list.${role}.` : ''}sidebar.session.row.${kind}`)
   const props = { sessionId: 'live', t: key => key, useWorkspaces: fn => fn(workspaces), useStore: fn => fn({ groupBy: 'flat' }) }
+  // The workspace label looks for its row in the DOM, which this renderer does not have.
+  const createNodeMock = () => ({ closest: () => null })
   let tree
   for (const role of ['watched', 'archive']) {
     for (const kind of ['leading', 'trailing', 'hover']) {
@@ -46,7 +48,7 @@ test('shipped draft and subtitle extensions follow both browsers and release the
       assert.equal(entry(role, kind).length, 1)
       assert.equal(copy.options.id, draft ? 'dsh-session-draft' : 'dsh-session-workspace-label.flat-workspace')
       if (!draft) assert.equal(copy.store, f.store)
-      await act(async () => { tree = create(createElement(copy.component, props)) })
+      await act(async () => { tree = create(createElement(copy.component, props), { createNodeMock }) })
       if (draft) assert.equal(tree.root.findByType('svg').props['data-dsh-session-draft'], '')
       else {
         assert.deepEqual(tree.root.findByType('bdi').children, ['Parent'])
@@ -84,7 +86,7 @@ test('shipped title history attaches to both mounted lists and the switcher and 
   globalThis.document = { baseURI: 'https://history.invalid/sandbox/' }
   t.after(() => { delete globalThis.document })
   t.mock.method(globalThis, 'fetch', async url => {
-    calls.push(url.href)
+    calls.push(String(url))
     return Response.json({ items: [{ sessionId: 'live', title: 'Old title' }], hasMore: false })
   })
   const removeArchive = f.mount('archive')
