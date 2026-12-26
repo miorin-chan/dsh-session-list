@@ -2,6 +2,14 @@
 
 All notable changes to `@miorin/dsh-session-list` will be documented in this file.
 
+## 0.2.4 — 2026-12-26
+
+- Re-render a session row only when it looks different, instead of on every list update.
+  In a flat list of 400 sessions, main-thread time drops by 36% while switching sessions
+  and by 24% while a reply streams.
+- Use one session drag for the grouped and flat lists, which reads the latest marker,
+  order and watched section when the drag ends.
+
 ## 0.2.3 — 2026-12-26
 
 - Remove the deprecated `renameWorkspace` helper to align with the DSH 0.4.0 workspace controller contract.
