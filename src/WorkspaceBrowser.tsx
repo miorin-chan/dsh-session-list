@@ -30,10 +30,12 @@ import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { WorkspaceBrowserProps } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { ArchivedFilter, SessionNode, SessionOrderBy, SessionRowState } from '@deepseek-ai/dsh-client-ui-workspace/src/client/tree.ts'
 import {
-  currentRowSessionId, deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
-  pinCurrentBlank, reconcileManualOrder, sessionMemberIds, sessionSearchIndex, UNGROUPED_KEY,
+  currentRowSessionId, deriveFlat, deriveGroups, deriveSearchResults, matchSessionMetadata, orderByRecency, owningGroupKey,
+  owningParentFolder, pinCurrentBlank, reconcileManualOrder, sessionMemberIds, sessionSearchIndex, UNGROUPED_KEY,
 } from '@deepseek-ai/dsh-client-ui-workspace/src/client/tree.ts'
-import { ProjectRowItem, SearchResultItem, SessionNodeItem } from '@deepseek-ai/dsh-client-ui-workspace/src/client/rows/Rows.tsx'
+import { ProjectRowItem, SessionNodeItem } from '@deepseek-ai/dsh-client-ui-workspace/src/client/rows/Rows.tsx'
+import { SearchResultItem } from '@deepseek-ai/dsh-client-ui-workspace/src/client/rows/SearchResultItem.tsx'
+import type { SessionSearchItem } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionGroupBy } from '@deepseek-ai/dsh-client-ui-workspace/src/client/stores.ts'
 import css from '@deepseek-ai/dsh-client-ui-workspace/src/client/rows/WorkspaceBrowser.module.css'
 import { type archiveSource, displayRows, noSelection, visibleArchive } from './archive'
@@ -913,12 +915,17 @@ function SearchResults({
   searchSessions,
   searchHistory,
   resultLimit,
+  searchRetryMs,
+  searchRetryMaxMs,
+  collapsed,
   usePanelInfo,
   useSessionAccess,
+  renderSlot,
+  home,
   t,
   searchTimedOut, viewingNativeId, conversations, onSearchPick,
 }: Pick<BrowserProps, 'useSessions' | 'useSessionStatus' | 'open' | 't' | 'usePanelInfo' | 'useSessionAccess'
-  | 'searchSessions' | 'searchHistory' | 'searchTimedOut'> & {
+  | 'searchSessions' | 'searchHistory' | 'searchTimedOut' | 'renderSlot'> & {
   viewingNativeId: SessionId | null
   conversations: Conversations
   onSearchPick: () => void
@@ -930,24 +937,58 @@ function SearchResults({
   onUnarchive: (id: SessionNode['id']) => void
   query: string
   resultLimit: number
+  searchRetryMs?: number | undefined
+  searchRetryMaxMs?: number | undefined
+  collapsed?: boolean | undefined
+  home?: string | undefined
 }) {
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const list = useSessions(s => s)
   const statuses = useSessionStatus(s => s)
+  const searchedArchive = archivedFilter === 'show' ? undefined : archivedSessionIds
+  const scope = useMemo(
+    () => ({ query, archivedFilter, searchedArchive, collapsed }),
+    [query, archivedFilter, searchedArchive, collapsed],
+  )
+  const [page, setPage] = useState<{
+    scope: typeof scope
+    limit: number
+    before?: readonly SessionSearchItem[] | undefined
+  }>({ scope, limit: resultLimit })
+  if (page.scope !== scope) setPage({ scope, limit: resultLimit })
+  const { before } = page
   const [lanes, setLanes] = useState(INITIAL_SEARCH_LANES)
   useEffect(() => {
+    if (collapsed) {
+      setLanes(INITIAL_SEARCH_LANES)
+      return
+    }
     const controller = new AbortController()
-    setLanes(INITIAL_SEARCH_LANES)
+    const expanded = before !== undefined
+    if (!expanded) setLanes(INITIAL_SEARCH_LANES)
     const timer = window.setTimeout(() => {
-      runSearchLanes(query, archivedFilter, controller.signal, searchSessions, searchHistory, patch => {
-        setLanes(current => updateSearchLanes(current, patch))
-      })
-    }, SEARCH_DEBOUNCE_MS)
+      runSearchLanes(
+        query,
+        archivedFilter,
+        controller.signal,
+        searchSessions,
+        searchHistory,
+        patch => {
+          setLanes(current => updateSearchLanes(current, patch))
+        },
+        undefined,
+        {
+          ...(before ? { before, seen: before.map(item => item.sessionId), expanded: true, continuation: true, skipHistory: true } : {}),
+          retryMs: searchRetryMs,
+          retryMaxMs: searchRetryMaxMs,
+        },
+      )
+    }, expanded ? 0 : SEARCH_DEBOUNCE_MS)
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [query, archivedFilter, searchSessions, searchHistory])
+  }, [collapsed, query, archivedFilter, searchedArchive, before, searchSessions, searchHistory, searchRetryMs, searchRetryMaxMs])
   const [built, setBuilt] = useState(() => ({
     list, workspaces, archivedSessionIds, archivedFilter,
     index: sessionSearchIndex(list, workspaces, archivedSessionIds, archivedFilter),
@@ -958,22 +999,44 @@ function SearchResults({
     index = sessionSearchIndex(list, workspaces, archivedSessionIds, archivedFilter, built.index)
     setBuilt({ list, workspaces, archivedSessionIds, archivedFilter, index })
   }
+  const merged = useMemo(() => mergeSearchPages(lanes), [lanes])
+  const local = useMemo(() => matchSessionMetadata(index, query), [index, query])
   const results = useMemo(
-    () => mixSearch(deriveSearchResults(
-      list,
-      workspaces,
-      query,
-      archivedSessionIds,
-      archivedFilter,
-      statuses,
-      mergeSearchPages(lanes),
-      resultLimit,
-      index,
-    ), conversations.rows, list, query, resultLimit),
-    [list, workspaces, query, archivedSessionIds, archivedFilter, statuses, lanes, resultLimit, index, conversations],
+    () => mixSearch(
+      deriveSearchResults(local, statuses, merged, page.limit),
+      conversations.rows, list, query, page.limit,
+    ),
+    [local, statuses, merged, page.limit, conversations, list, query],
   )
-  const { pending, timedOut, noMatches } = searchFeedback(lanes, results.items.length)
+  const { pending, timedOut, failed, metadataOnly, noMatches } = searchFeedback(lanes, results.items.length)
+  const now = Date.now()
   const currentId = conversations.current ? undefined : viewingNativeId ?? (panelActive ? undefined : currentRowSessionId(list))
+  const showMore = useCallback(() => {
+    const fetch = merged.hasMore && merged.items.length <= page.limit
+    setPage({ scope, limit: page.limit + resultLimit, before: fetch ? lanes.body.items : before })
+  }, [scope, page.limit, resultLimit, before, merged, lanes.body.items])
+  const more = useRef<HTMLButtonElement>(null)
+  const moreShown = !pending && results.hasMore
+  const skeleton = (pending || results.hasMore) && (
+    <span className={css.skeletonRow} aria-hidden="true">
+      <span className={css.skeletonDot} />
+      <span className={css.skeletonBars}>
+        <span className={css.skeletonBar} />
+        <span className={clsx(css.skeletonBar, css.skeletonBarWide)} />
+      </span>
+    </span>
+  )
+  useEffect(() => {
+    if (!moreShown) return
+    const area = more.current?.closest('[data-sidebar-list-area]')
+    if (area == null) return
+    const reachBottom = (): void => {
+      if (area.ownerDocument.activeElement === more.current) return
+      if (area.scrollTop > 0 && Math.ceil(area.scrollTop + area.clientHeight) >= area.scrollHeight) showMore()
+    }
+    area.addEventListener('scroll', reachBottom, { passive: true })
+    return () => { area.removeEventListener('scroll', reachBottom) }
+  }, [moreShown, showMore])
 
   return (
     <div className={clsx(css.treeBody, css.wide)}>
@@ -983,31 +1046,29 @@ function SearchResults({
             if ('item' in result) return <ConversationRowItem key={result.id} row={result} source={conversations.source}
               selected={result.id === conversations.current?.id} t={t} onSearchPick={onSearchPick} />
             const Row = result.archived ? ArchivedRow : SearchResultItem
-            return <Row key={result.id} result={result} currentId={currentId} onOpen={open}
-              onUnarchive={onUnarchive} useSessionAccess={useSessionAccess} t={t} />
+            return <Row key={result.id} result={result} query={query} currentId={currentId} onOpen={open}
+              onUnarchive={onUnarchive} useSessionAccess={useSessionAccess} now={now} renderSlot={renderSlot}
+              home={home} t={t} />
           })}
         </div>
-        {pending && (
-          /* Two skeleton rows on an empty list, one when any matches already show. */
-          <div role="status" aria-label={t('search.pending')}>
-            {(results.items.length === 0 ? [0, 1] : [0]).map(i => (
-              <div key={i} className={css.skeletonRow} aria-hidden="true">
-                <span className={css.skeletonDot} />
-                <span className={css.skeletonBars}>
-                  <span className={css.skeletonBar} />
-                  <span className={clsx(css.skeletonBar, css.skeletonBarWide)} />
-                </span>
-              </div>
-            ))}
+        {moreShown ? (
+          <button ref={more} type="button" className={css.searchMore} aria-label={t('search.more')} onClick={showMore}>
+            <span className={css.skeletonPulse}>{skeleton}</span>
+          </button>
+        ) : pending && (
+          <div role="status" className={clsx(css.searchTail, css.skeletonPulse)} aria-label={t('search.pending')}>
+            {skeleton}
+            {results.items.length === 0 && skeleton}
           </div>
         )}
         {timedOut && <div className={css.searchStatus} role="status">{searchTimedOut()}</div>}
-        {noMatches && <div className={css.empty}>{t('search.noMatches')}</div>}
-        {results.hasMore && (
-          <div className={css.searchStatus}>
-            {t('search.hasMore', { n: resultLimit })}
+        {!pending && !timedOut && failed && (
+          <div className={results.items.length === 0 ? css.empty : css.searchStatus} role="status">
+            {t('search.metadataOnly')}
           </div>
         )}
+        {metadataOnly && <div className={css.empty}>{t('search.metadataOnly')}</div>}
+        {noMatches && <div className={css.empty}>{t('search.noMatches')}</div>}
       </div>
     </div>
   )
@@ -1020,6 +1081,7 @@ function SearchResults({
  */
 export function WorkspaceBrowser({
   wide,
+  collapsed,
   usePanelInfo,
   expandSidebar,
   useSectionScroller,
@@ -1043,6 +1105,8 @@ export function WorkspaceBrowser({
   searchResultLimit,
   useDirectoryFlow,
   useHostInfo,
+  useSearchRetryMs,
+  useSearchRetryMaxMs,
   useShortcuts,
   useWorkspaceShortcuts,
   requestSearch,
@@ -1056,6 +1120,8 @@ export function WorkspaceBrowser({
   const viewing = viewer?.viewing ?? noSelection
   const selection = useSyncExternalStore(viewing.subscribe, viewing.getSnapshot)
   const home = useHostInfo(info => info.home)
+  const searchRetryMs = useSearchRetryMs(ms => ms)
+  const searchRetryMaxMs = useSearchRetryMaxMs(ms => ms)
   const shortcuts = useShortcuts(rows => rows)
   const searchShortcut = shortcuts.find(row => row.id === 'session.search')
   const addShortcut = shortcuts.find(row => row.id === 'workspace.add')
@@ -1487,7 +1553,8 @@ export function WorkspaceBrowser({
       </div>}
 
       {top.returnTarget}
-      <div ref={wide ? bindScrollerRef : undefined} {...top.listProps} className={clsx(css.listArea, top.listProps?.className)}
+      <div ref={wide ? bindScrollerRef : undefined} {...top.listProps}
+        className={clsx(css.listArea, collapsed && css.collapsing, top.listProps?.className)}
         data-sidebar-list-area="">
         <ArchiveLabel.Provider value={workspacePhase === 'ready' ? viewer?.viewLabel() : undefined}>
           {wide && (normalizedQuery !== ''
@@ -1507,6 +1574,11 @@ export function WorkspaceBrowser({
                 searchSessions={searchSessions}
                 searchHistory={searchHistory}
                 resultLimit={searchResultLimit}
+                searchRetryMs={searchRetryMs}
+                searchRetryMaxMs={searchRetryMaxMs}
+                collapsed={collapsed}
+                renderSlot={renderSlot}
+                home={home}
                 t={t}
                 searchTimedOut={searchTimedOut}
                 viewingNativeId={viewingNativeId}

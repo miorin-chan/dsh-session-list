@@ -16,8 +16,9 @@ async function frame() {
   })
 }
 
-async function setup(t, mode = 'workspace-tree', filter = 'default', role = 'archive') {
+async function setup(t, mode = 'workspace-tree', filter = 'default', role = 'archive', searchSessions?: Function) {
   const f = fixture()
+  if (searchSessions) f.actions.searchSessions = searchSessions
   const remove = f.host()
   const stop = f.mount(role)
   const data = browserProps(f, mode, filter)
@@ -28,7 +29,7 @@ async function setup(t, mode = 'workspace-tree', filter = 'default', role = 'arc
       createNodeMock(node) {
         const key = node.props['data-row-key']
         if (key) return { focus() {}, scrollIntoView(opts) { scrolled.push([key, opts]) }, getBoundingClientRect: () => ({ left: 4, bottom: 15 }) }
-        if (node.type === 'button') return { getBoundingClientRect: () => ({ left: 3, bottom: 10 }) }
+        if (node.type === 'button') return { getBoundingClientRect: () => ({ left: 3, bottom: 10 }), closest: () => null }
         return null
       },
     })
@@ -587,4 +588,69 @@ test('switching providers repositions the same archive without a second open', a
   assert.equal(f.viewing.size(), 1)
   assert.deepEqual(f.archiveOpens, ['a'])
   withdraw()
+})
+
+test('search pagination, unavailable metadataOnly, error isolation, and archive-set re-search work without search.hasMore', async t => {
+  const requests: Array<Record<string, unknown>> = []
+  let mode: 'more' | 'unavailable' | 'error' = 'more'
+  const f = await setup(t, 'flat', 'default', 'archive', async function* (req) {
+    requests.push(req)
+    if (mode === 'error') throw new Error('network down')
+    if (mode === 'unavailable') {
+      yield { type: 'done', available: false, complete: true, hasMore: false }
+      return
+    }
+    yield {
+      type: 'matches',
+      items: req.expanded
+        ? [{ sessionId: 'chat-1', field: 'prompt', snippet: 'page two hit', highlights: [{ start: 0, end: 4 }] }]
+        : [{ sessionId: 'chat-0', field: 'prompt', snippet: 'page one hit', highlights: [{ start: 0, end: 4 }] }],
+    }
+    yield { type: 'done', available: true, complete: true, hasMore: !req.expanded }
+  })
+  const input = () => f.tree.root.findByType('input')
+  const wait = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+  const collectText = (node: unknown): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(collectText).join('')
+    if (node && typeof node === 'object' && 'children' in node) return collectText((node as { children: unknown }).children)
+    return ''
+  }
+  const textOf = () => collectText(f.tree.toJSON())
+
+  await act(async () => input().props.onChange({ target: { value: 'zzzz' } }))
+  await wait()
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].archived, 'exclude')
+  assert.match(textOf(), /page one hit/)
+  assert.doesNotMatch(textOf(), /search\.hasMore/)
+  const moreBtn = f.tree.root.find(node => node.type === 'button' && node.props['aria-label'] === 'search.more')
+  assert.ok(moreBtn)
+
+  await act(async () => moreBtn.props.onClick())
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+  assert.equal(requests.length, 2)
+  assert.equal(requests[1].expanded, true)
+  assert.equal(requests[1].continuation, true)
+  assert.deepEqual(requests[1].seen, ['chat-0'])
+  assert.match(textOf(), /page two hit/)
+
+  // Changing archivedSessionIds while archivedFilter !== 'show' re-runs Host search.
+  f.workspaces.archivedSessionIds = [...f.workspaces.archivedSessionIds, 'chat-5']
+  await f.update()
+  await wait()
+  assert.equal(requests.length, 3)
+
+  // available: false shows search.metadataOnly, not search.noMatches.
+  mode = 'unavailable'
+  await act(async () => input().props.onChange({ target: { value: 'qqqq' } }))
+  await wait()
+  assert.match(textOf(), /search\.metadataOnly/)
+  assert.doesNotMatch(textOf(), /search\.noMatches/)
+
+  // Stream error never masquerades as search.noMatches.
+  mode = 'error'
+  await act(async () => input().props.onChange({ target: { value: 'xxxx' } }))
+  await wait()
+  assert.doesNotMatch(textOf(), /search\.noMatches/)
 })

@@ -178,8 +178,11 @@ test('a provider with a broken subscription cannot freeze the title badge on a s
 })
 
 test('broken history responses leave the first native excerpt and the native page limit intact', async () => {
-  const hit = { sessionId: 'a', snippet: 'original' }
-  const body = async () => ({ items: [hit, { ...hit, snippet: 'duplicate' }], hasMore: true })
+  const hit = { sessionId: 'a', field: 'prompt' as const, snippet: 'original', highlights: [] }
+  const body = async function* () {
+    yield { type: 'matches' as const, items: [hit, { ...hit, snippet: 'duplicate' }] }
+    yield { type: 'done' as const, hasMore: true, available: true, complete: true }
+  }
   const ctx = new Context()
   const searchHistory = createHistorySearch(ctx)
   for (const response of [null, { status: 'ready', items: null }, { status: 'ready', items: [null], hasMore: false }]) {
@@ -194,6 +197,73 @@ test('broken history responses leave the first native excerpt and the native pag
   }
   assert.equal(searchHistory('term', new AbortController().signal, 'all'), undefined)
   assert.deepEqual(['all', 'archived', 'unarchived', 'default', null].map(isSearchArchive), [true, true, true, false, false])
+})
+
+test('searchStream preserves partial hits across inactivity timeout, handles unavailable and errors without noMatches, and retries indexing', async t => {
+  const { searchFeedback } = await import('@miorin/dsh-session-list/search')
+  const partial = { sessionId: 'p1', snippet: 'partial body' }
+
+  // 1. Inactivity timeout preserves partial hits received before the stall.
+  const stalled = new AbortController()
+  let stalledLanes = INITIAL_SEARCH_LANES
+  runSearchLanes('needle', 'default', stalled.signal, async function* (_req, signal) {
+    yield { type: 'matches', items: [partial] }
+    await new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })
+  }, () => undefined, patch => { stalledLanes = updateSearchLanes(stalledLanes, patch) }, 25)
+  await new Promise(resolve => setTimeout(resolve, 60))
+  assert.equal(stalledLanes.body.status, 'timeout')
+  assert.deepEqual(mergeSearchPages(stalledLanes).items, [partial])
+  assert.equal(searchFeedback(stalledLanes, 1).timedOut, true)
+  stalled.abort()
+
+  // 2. available: false reports metadataOnly rather than noMatches when rowCount is 0.
+  let unavailLanes = INITIAL_SEARCH_LANES
+  runSearchLanes('needle', 'default', new AbortController().signal, async function* () {
+    yield { type: 'done', available: false, complete: true, hasMore: false }
+  }, () => undefined, patch => { unavailLanes = updateSearchLanes(unavailLanes, patch) })
+  await settle()
+  assert.deepEqual(searchFeedback(unavailLanes, 0), {
+    pending: false, timedOut: false, failed: false, metadataOnly: true, noMatches: false,
+  })
+
+  // 3. Stream error reports failed=true and noMatches=false.
+  let errLanes = INITIAL_SEARCH_LANES
+  runSearchLanes('needle', 'default', new AbortController().signal, async function* () {
+    throw new Error('boom')
+  }, () => undefined, patch => { errLanes = updateSearchLanes(errLanes, patch) })
+  await settle()
+  assert.deepEqual(searchFeedback(errLanes, 0), {
+    pending: false, timedOut: false, failed: true, metadataOnly: false, noMatches: false,
+  })
+
+  // 4. Incomplete indexing stream retries with continuation: true until complete.
+  const requests = []
+  const retryCtrl = new AbortController()
+  let retryLanes = INITIAL_SEARCH_LANES
+  runSearchLanes('needle', 'only', retryCtrl.signal, async function* (req) {
+    requests.push(req)
+    if (requests.length === 1) {
+      yield { type: 'matches', items: [partial] }
+      yield { type: 'done', available: true, complete: false, hasMore: false, progress: { state: 'indexing' } }
+    } else {
+      yield { type: 'matches', items: [partial, { sessionId: 'p2', snippet: 'indexed later' }] }
+      yield { type: 'done', available: true, complete: true, hasMore: false, progress: { state: 'settled' } }
+    }
+  }, () => undefined, patch => { retryLanes = updateSearchLanes(retryLanes, patch) }, 500, {
+    retryMs: 10, retryMaxMs: 20,
+  })
+  await new Promise(resolve => setTimeout(resolve, 60))
+  assert.equal(requests.length, 2)
+  assert.equal(requests[0].archived, 'only')
+  assert.equal(requests[0].continuation, undefined)
+  assert.equal(requests[1].continuation, true)
+  assert.equal(retryLanes.body.status, 'ready')
+  assert.equal(retryLanes.body.complete, true)
+  assert.equal(mergeSearchPages(retryLanes).items.length, 2)
+  retryCtrl.abort()
+  t.after(() => {})
 })
 
 test('helper subpath exports resolve to compiled dist .js and .d.ts files', async () => {

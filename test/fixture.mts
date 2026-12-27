@@ -113,8 +113,12 @@ export function fixture() {
   ].map(name => [name, empty]))
   actions.open = id => { nativeOpens.push(id) }
   actions.notifyArchivedNotOpenable = () => { failed.push('toast') }
+  actions.searchSessions = async function* () {
+    yield { type: 'done', available: true, complete: true, hasMore: false }
+  }
   const hooks = Object.fromEntries([
     'workspaceActionRequest', 'contextMenuOpener', 'directoryFlow', 'hostInfo', 'workspaceShortcuts', 'shortcuts',
+    'headerActionCount', 'searchRetryMs', 'searchRetryMaxMs',
   ].map(name => [name, source(null)]))
   const store = { spec: { persist: 'dsh.workspace.view.v5' }, create() {} }
   const host = (patch = {}) => slots.register({
@@ -189,7 +193,9 @@ export function browserProps(f, groupBy = 'workspace-tree', filter = 'default') 
   let snapshot = sessions
   // The host binds these once. Updates reach a mounted row through its own subscriptions or through changed props.
   const host = {
-    wide: true, useHostInfo: select => select({}), useShortcuts: select => select([]),
+    wide: true, useHostInfo: select => select({}), useHeaderActionCount: select => select(0),
+    useSearchRetryMs: select => select(undefined), useSearchRetryMaxMs: select => select(undefined),
+    useShortcuts: select => select([]),
     useWorkspaceShortcuts: select => select({ searchRequest: 0, addRequested: false }),
     useWorkspaces: select => select(workspaces), usePanelInfo: select => select({ activePanelId: f.viewing.getSnapshot() && 'archive' }),
     useSessions: select => select(snapshot), useDirectoryFlow: select => select(false), useStore: select => select(stored),

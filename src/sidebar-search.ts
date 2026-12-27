@@ -1,16 +1,32 @@
-import type { ArchiveFilter } from './scope'
+import type {
+  SessionSearchArchived, SessionSearchFrame, SessionSearchItem, SessionSearchStreamRequest,
+} from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { ArchiveFilter } from './scope'
 
 export const TITLE_SEARCH_SERVICE = 'sessionTitleHistorySearch'
-export interface SearchPage {
+export interface HistorySearchPage {
   items: readonly { sessionId: SessionId; snippet: string }[]
   hasMore: boolean
 }
+export interface SearchPage {
+  items: readonly SessionSearchItem[]
+  hasMore: boolean
+}
 export type HistorySearchOutcome =
-  | ({ status: 'ready' } & SearchPage)
+  | ({ status: 'ready' } & HistorySearchPage)
   | { status: 'timeout' | 'unavailable' }
 
-type BodySearch = (query: string, signal: AbortSignal) => Promise<SearchPage>
+export type BodySearch = (
+  request: SessionSearchStreamRequest,
+  signal: AbortSignal,
+) => AsyncIterable<SessionSearchFrame>
+
+export type BodyProgress = Extract<SessionSearchFrame, { type: 'done' }>['progress']
+
+export const ARCHIVED_SEARCH: Record<ArchiveFilter, SessionSearchArchived> = {
+  default: 'exclude', show: 'include', only: 'only',
+}
 
 const SEARCH_ARCHIVE_MODES = {
   default: 'unarchived', show: 'all', only: 'archived',
@@ -54,9 +70,13 @@ export function createHistorySearch(ctx: { get(name: typeof TITLE_SEARCH_SERVICE
   }
 }
 
-type BodyOutcome = ({ status: 'ready' } & SearchPage) | { status: 'timeout' | 'error' }
+export type BodyOutcome =
+  | { status: 'pending'; items: readonly SessionSearchItem[]; hasMore: false; complete: boolean; progress?: BodyProgress }
+  | { status: 'ready' | 'unavailable'; items: readonly SessionSearchItem[]; hasMore: boolean; complete: boolean; progress?: BodyProgress }
+  | { status: 'timeout' | 'error'; items: readonly SessionSearchItem[]; hasMore: false }
+
 interface LaneOutcomes {
-  body: BodyOutcome | { status: 'pending' }
+  body: BodyOutcome
   history: HistorySearchOutcome | { status: 'pending' }
 }
 type SearchLane = keyof LaneOutcomes
@@ -64,16 +84,31 @@ export interface SearchLanes extends LaneOutcomes {
   firstReady?: SearchLane
 }
 
-export const INITIAL_SEARCH_LANES: SearchLanes = { body: { status: 'pending' }, history: { status: 'unavailable' } }
+export interface RunSearchOptions {
+  readonly seen?: readonly SessionId[]
+  readonly expanded?: boolean
+  readonly continuation?: boolean
+  readonly before?: readonly SessionSearchItem[]
+  readonly skipHistory?: boolean
+  readonly retryMs?: number
+  readonly retryMaxMs?: number
+}
+
+export const INITIAL_SEARCH_LANES: SearchLanes = {
+  body: { status: 'pending', items: [], hasMore: false, complete: true },
+  history: { status: 'unavailable' },
+}
 const BODY_TIMEOUT_MS = 5_000
 
 export function updateSearchLanes(current: SearchLanes, patch: Partial<LaneOutcomes>): SearchLanes {
-  const firstReady = current.firstReady ?? (patch.body?.status === 'ready' ? 'body'
-    : patch.history?.status === 'ready' ? 'history' : undefined)
+  const firstReady = current.firstReady ?? (
+    patch.body?.status === 'ready' || (patch.body?.items.length ?? 0) > 0 ? 'body'
+      : patch.history?.status === 'ready' ? 'history' : undefined
+  )
   return { ...current, ...patch, firstReady }
 }
 
-/** Publish each lane independently. The body deadline never cancels the history request. */
+/** Publish each lane independently. The body inactivity deadline never cancels the history request. */
 export function runSearchLanes(
   query: string,
   archivedFilter: ArchiveFilter,
@@ -82,34 +117,136 @@ export function runSearchLanes(
   searchHistory: HistorySearch,
   update: (patch: Partial<LaneOutcomes>) => void,
   bodyTimeoutMs = BODY_TIMEOUT_MS,
+  options: RunSearchOptions = {},
 ): void {
   if (signal.aborted) return
 
+  const { seen, expanded = false, continuation = false, before, skipHistory = false, retryMs, retryMaxMs } = options
   const body = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let settled = false
+  let windowItems: readonly SessionSearchItem[] = []
+  let fresh = new Map<SessionId, SessionSearchItem>()
+
+  const clearTimers = () => {
+    if (timer !== undefined) { clearTimeout(timer); timer = undefined }
+    if (retryTimer !== undefined) { clearTimeout(retryTimer); retryTimer = undefined }
+  }
+  const currentItems = (): readonly SessionSearchItem[] => {
+    if (windowItems.length > 0) return [...(before ?? []), ...windowItems]
+    return [...(before ?? []), ...fresh.values()]
+  }
   const cancelBody = () => {
-    clearTimeout(timer)
+    settled = true
+    clearTimers()
     body.abort(signal.reason)
   }
-  const finishBody = (outcome: BodyOutcome) => {
-    clearTimeout(timer)
+  const stopListening = () => {
+    clearTimers()
     signal.removeEventListener('abort', cancelBody)
-    if (!body.signal.aborted) update({ body: outcome })
   }
-  const timer = setTimeout(() => {
-    finishBody({ status: 'timeout' })
-    body.abort(new DOMException('Body search timed out', 'TimeoutError'))
-  }, bodyTimeoutMs)
+  const finishTerminal = (outcome: BodyOutcome) => {
+    if (settled || body.signal.aborted) return
+    settled = true
+    stopListening()
+    update({ body: outcome })
+  }
+  const armInactivity = () => {
+    if (timer !== undefined) clearTimeout(timer)
+    timer = setTimeout(() => {
+      const items = currentItems()
+      finishTerminal({ status: 'timeout', items, hasMore: false })
+      body.abort(new DOMException('Body search timed out', 'TimeoutError'))
+    }, bodyTimeoutMs)
+  }
+
   signal.addEventListener('abort', cancelBody, { once: true })
 
-  try {
-    void searchBody(query, body.signal).then(
-      page => finishBody({ ...page, status: 'ready' }),
-      () => finishBody({ status: 'error' }),
-    )
-  } catch {
-    finishBody({ status: 'error' })
+  const retry = retryMs === undefined || retryMaxMs === undefined
+    ? undefined
+    : { delay: Math.min(retryMs, retryMaxMs), max: retryMaxMs }
+
+  const runPass = async (refresh: boolean): Promise<void> => {
+    fresh = new Map<SessionId, SessionSearchItem>()
+    const request: SessionSearchStreamRequest = {
+      query,
+      archived: ARCHIVED_SEARCH[archivedFilter],
+      ...(seen ? { expanded: true, seen } : {}),
+      ...(refresh || continuation || expanded ? { continuation: true } : {}),
+    }
+    armInactivity()
+    try {
+      const frames = searchBody(request, body.signal)
+      let done = false
+      for await (const frame of frames) {
+        if (settled || body.signal.aborted) return
+        armInactivity()
+        if (frame.type === 'matches') {
+          for (const item of frame.items) {
+            if (!fresh.has(item.sessionId)) fresh.set(item.sessionId, item)
+          }
+          if (!refresh && !expanded) {
+            update({
+              body: {
+                status: 'pending',
+                items: [...(before ?? []), ...fresh.values()],
+                hasMore: false,
+                complete: true,
+              },
+            })
+          }
+        } else {
+          done = true
+          if (timer !== undefined) { clearTimeout(timer); timer = undefined }
+          const retained: SessionSearchItem[] = []
+          for (const item of windowItems) {
+            const updated = fresh.get(item.sessionId)
+            if (updated) {
+              retained.push(updated)
+              fresh.delete(item.sessionId)
+            }
+          }
+          windowItems = [...retained, ...fresh.values()]
+          const items = [...(before ?? []), ...windowItems]
+          const hasMore = frame.hasMore && windowItems.length > 0
+          const indexing = frame.available && !frame.complete && (frame.progress?.state ?? 'indexing') === 'indexing'
+          const outcome: BodyOutcome = {
+            status: frame.available ? 'ready' : 'unavailable',
+            items,
+            hasMore,
+            complete: frame.complete,
+            ...(frame.progress === undefined ? {} : { progress: frame.progress }),
+          }
+          if (!indexing || retry === undefined) {
+            finishTerminal(outcome)
+            return
+          }
+          update({ body: outcome })
+          const delay = retry.delay
+          retry.delay = Math.min(retry.delay * 2, retry.max)
+          retryTimer = setTimeout(() => {
+            retryTimer = undefined
+            if (!settled && !body.signal.aborted) void runPass(true)
+          }, delay)
+          return
+        }
+      }
+      if (!done && !settled && !body.signal.aborted) {
+        finishTerminal({
+          status: 'ready',
+          items: currentItems(),
+          hasMore: false,
+          complete: true,
+        })
+      }
+    } catch {
+      finishTerminal({ status: 'error', items: currentItems(), hasMore: false })
+    }
   }
-  if (signal.aborted) return
+
+  void runPass(false)
+  if (signal.aborted || skipHistory) return
 
   const finishHistory = (outcome: HistorySearchOutcome) => {
     if (!signal.aborted) update({ history: checkedHistory(outcome) })
@@ -126,36 +263,65 @@ export function runSearchLanes(
 }
 
 export function mergeSearchPages({ body, history, firstReady }: SearchLanes): SearchPage {
-  const bodyPage = body.status === 'ready' ? body : undefined
+  const bodyItems = body.status === 'ready' || body.items.length > 0 ? body.items : undefined
   const historyPage = history.status === 'ready' ? history : undefined
-  if (!bodyPage && !historyPage) return { items: [], hasMore: false }
+  if (!bodyItems && !historyPage) return { items: [], hasMore: false }
 
   // A late lane can enrich an existing hit without moving it across the native row limit.
-  const hits = new Map<SessionId, Partial<Record<SearchLane, string>>>()
-  const add = (lane: SearchLane, page: SearchPage | undefined) => {
-    if (!page) return
-    for (const { sessionId, snippet } of page.items) {
-      const previous = hits.get(sessionId)
-      if (previous?.[lane] === undefined) hits.set(sessionId, { ...previous, [lane]: snippet })
+  const hits = new Map<SessionId, { body?: SessionSearchItem; history?: string }>()
+  const addBody = (items: readonly SessionSearchItem[] | undefined) => {
+    if (!items) return
+    for (const item of items) {
+      const previous = hits.get(item.sessionId)
+      if (previous?.body === undefined) hits.set(item.sessionId, { ...previous, body: item })
+    }
+  }
+  const addHistory = (items: HistorySearchPage['items'] | undefined) => {
+    if (!items) return
+    for (const item of items) {
+      const previous = hits.get(item.sessionId)
+      if (previous?.history === undefined) hits.set(item.sessionId, { ...previous, history: item.snippet })
     }
   }
   if (firstReady === 'history') {
-    add('history', historyPage)
-    add('body', bodyPage)
+    addHistory(historyPage?.items)
+    addBody(bodyItems)
   } else {
-    add('body', bodyPage)
-    add('history', historyPage)
+    addBody(bodyItems)
+    addHistory(historyPage?.items)
   }
   return {
-    items: [...hits].map(([sessionId, match]) => ({
-      sessionId, snippet: [match.history, match.body].filter(Boolean).join(' · '),
-    })),
-    hasMore: !!(bodyPage?.hasMore || historyPage?.hasMore),
+    items: [...hits].map(([sessionId, match]): SessionSearchItem => {
+      if (match.body && match.history === undefined) return { ...match.body }
+      if (!match.body) return { sessionId, field: 'prompt', snippet: match.history ?? '', highlights: [] }
+      const historySnippet = match.history ?? ''
+      const snippet = [historySnippet, match.body.snippet].filter(Boolean).join(' · ')
+      const isTitle = match.body.field === 'title'
+      const offset = historySnippet && match.body.snippet ? historySnippet.length + 3 : 0
+      const highlights = !isTitle && match.body.highlights
+        ? match.body.highlights.map(({ start, end }) => ({ start: start + offset, end: end + offset }))
+        : []
+      return {
+        sessionId,
+        field: isTitle ? 'prompt' : match.body.field,
+        snippet,
+        highlights,
+        ...(match.body.title === undefined ? {} : { title: match.body.title }),
+      }
+    }),
+    hasMore: (body.status === 'ready' && body.hasMore) || !!(historyPage?.hasMore),
   }
 }
 
 export function searchFeedback({ body, history }: SearchLanes, rowCount: number) {
-  const pending = body.status === 'pending' || history.status === 'pending'
+  const indexing = (body.status === 'ready' || body.status === 'pending')
+    && !body.complete
+    && (body.progress?.state ?? 'indexing') === 'indexing'
+  const pending = body.status === 'pending' || history.status === 'pending' || indexing
   const timedOut = body.status === 'timeout' || history.status === 'timeout'
-  return { pending, timedOut, noMatches: !pending && !timedOut && rowCount === 0 }
+  const failed = body.status === 'error'
+  const metadataOnly = !pending && !timedOut && !failed && rowCount === 0
+    && body.status === 'unavailable' && history.status === 'unavailable'
+  const noMatches = !pending && !timedOut && !failed && !metadataOnly && rowCount === 0
+  return { pending, timedOut, failed, metadataOnly, noMatches }
 }
