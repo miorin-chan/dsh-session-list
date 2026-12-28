@@ -2,6 +2,10 @@
 
 All notable changes to `@miorin/dsh-session-list` will be documented in this file.
 
+## 0.2.5 — 2026-12-28
+
+- Use the session search stream for sidebar results and update the browser test fixtures to match.
+
 ## 0.2.4 — 2026-12-26
 
 - Re-render a session row only when it looks different, instead of on every list update.
