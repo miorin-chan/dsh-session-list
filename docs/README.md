@@ -99,7 +99,9 @@ ACP 提供方通过自己的 `inject().catalog` 暴露 `ConversationCatalog`。
 新版原生行若把 `updatedAt` 或 `now` 用在别处，或宿主在切换语言时不再传入新的 `t`，都要同步修改这条规则。
 第三方版权与许可声明统一维护在 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)。
 
-直接使用方在 `devDependencies` 中指定 `"@miorin/dsh-session-list": "link:../../packages/dsh-session-list"`。
+已发布的消费插件在 `devDependencies` 中固定 `@miorin/dsh-session-list` 已发布的 SemVer 版本；跨仓本地修改期间，
+可临时改为 `"link:../../packages/dsh-session-list"`（如运行 `tools/dsh-plugin-ts/repin.mts --link-packages`）
+以便联调验证，发布时再恢复为 npm 版本。
 三个浏览区构建时内联 TypeScript 和 CSS，保留宿主提供的 React 与原生基础控件。
 其他使用方只内联所需逻辑。共享库在内存中检查完整浏览区与各子入口的构建输出。
 修改它之后，需要重新构建用到相应入口的插件。
