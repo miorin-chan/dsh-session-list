@@ -64,11 +64,11 @@
   ],
   "scripts": {
     "build": "node scripts/build.mts",
-    "prepare": "npm run build 1>&2",
+    "prepare": "pnpm run build 1>&2",
     "test": "node --test test/*.test.mts",
     "test:clients": "node --test test/clients.mts test/extensions.mts",
     "typecheck": "tsc -p tsconfig.json",
-    "check": "npm run typecheck && npm run build && npm test && node scripts/build.mts --check"
+    "check": "pnpm run typecheck && pnpm run build && pnpm test && node scripts/build.mts --check"
   },
   "peerDependencies": {
     "react": ">=19 <20"
