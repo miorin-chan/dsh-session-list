@@ -2,6 +2,10 @@
 
 All notable changes to `@miorin/dsh-session-list` will be documented in this file.
 
+## 0.2.6 — 2026-12-30
+
+- Align the sidebar browser, search helpers and shared session types with the new DSH release line.
+
 ## 0.2.5 — 2026-12-28
 
 - Use the session search stream for sidebar results and update the browser test fixtures to match.
