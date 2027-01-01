@@ -911,6 +911,7 @@ function SearchResults({
   workspaces,
   archivedSessionIds,
   archivedFilter,
+  deletingSessionIds,
   query,
   searchSessions,
   searchHistory,
@@ -933,6 +934,8 @@ function SearchResults({
   archivedSessionIds: readonly SessionNode['id'][]
   /** Search matches follow the archived filter selected for the list. */
   archivedFilter: ArchivedFilter
+  /** Sessions being permanently deleted; search never shows them. */
+  deletingSessionIds: readonly SessionNode['id'][]
   /** Unarchive an archived result row in place. */
   onUnarchive: (id: SessionNode['id']) => void
   query: string
@@ -990,14 +993,15 @@ function SearchResults({
     }
   }, [collapsed, query, archivedFilter, searchedArchive, before, searchSessions, searchHistory, searchRetryMs, searchRetryMaxMs])
   const [built, setBuilt] = useState(() => ({
-    list, workspaces, archivedSessionIds, archivedFilter,
-    index: sessionSearchIndex(list, workspaces, archivedSessionIds, archivedFilter),
+    list, workspaces, archivedSessionIds, archivedFilter, deletingSessionIds,
+    index: sessionSearchIndex(list, workspaces, archivedSessionIds, archivedFilter, deletingSessionIds),
   }))
   let index = built.index
   if (built.list !== list || built.workspaces !== workspaces
-    || built.archivedSessionIds !== archivedSessionIds || built.archivedFilter !== archivedFilter) {
-    index = sessionSearchIndex(list, workspaces, archivedSessionIds, archivedFilter, built.index)
-    setBuilt({ list, workspaces, archivedSessionIds, archivedFilter, index })
+    || built.archivedSessionIds !== archivedSessionIds || built.archivedFilter !== archivedFilter
+    || built.deletingSessionIds !== deletingSessionIds) {
+    index = sessionSearchIndex(list, workspaces, archivedSessionIds, archivedFilter, deletingSessionIds, built.index)
+    setBuilt({ list, workspaces, archivedSessionIds, archivedFilter, deletingSessionIds, index })
   }
   const merged = useMemo(() => mergeSearchPages(lanes), [lanes])
   const local = useMemo(() => matchSessionMetadata(index, query), [index, query])
@@ -1142,6 +1146,7 @@ export function WorkspaceBrowser({
   const workspaceStreamState = useWorkspaces(state => state.state)
   const archivedSessionIds = useWorkspaces(state => state.archivedSessionIds)
   const pinnedSessionIds = useWorkspaces(state => state.pinnedSessionIds)
+  const deletingSessionIds = useWorkspaces(state => state.deletingSessionIds)
   // Live occupancy of this surface's directory-flow hole (the same source the
   // flow reads): a composition without a picking affordance can add nothing.
   const directoryFlowAvailable = useDirectoryFlow(occupied => occupied)
@@ -1153,7 +1158,7 @@ export function WorkspaceBrowser({
   const groupExpansion = useStore(s => s.groupExpansion)
   const sessionOrderByAccount = useStore(s => s.sessionOrderByAccount)
   // Keep the normal main Session and all ordering inputs intact while reading an archive.
-  const viewingArchiveId = visibleArchive(list, archivedSessionIds, selection)
+  const viewingArchiveId = visibleArchive(list, archivedSessionIds, selection, deletingSessionIds)
   const guardedOpen = useCallback((id: SessionId): boolean => {
     if (!archivedSessionIds.includes(id)) { open(id); return true }
     if (archive.open(id)) return true
@@ -1175,8 +1180,8 @@ export function WorkspaceBrowser({
     [archivedSessionIds, pinnedSessionIds],
   )
   const rowState = useMemo<SessionRowState>(
-    () => ({ ...orderState, archivedFilter }),
-    [orderState, archivedFilter],
+    () => ({ ...orderState, deletingSessionIds, archivedFilter }),
+    [orderState, deletingSessionIds, archivedFilter],
   )
   const conversations = useMemo(() => projectConversations(catalog, snapshot, list, workspaces, rowState),
     [catalog, snapshot, list, workspaces, rowState])
@@ -1570,6 +1575,7 @@ export function WorkspaceBrowser({
                 workspaces={workspaces}
                 archivedSessionIds={archivedSessionIds}
                 archivedFilter={archivedFilter}
+                deletingSessionIds={deletingSessionIds}
                 query={normalizedQuery}
                 searchSessions={searchSessions}
                 searchHistory={searchHistory}

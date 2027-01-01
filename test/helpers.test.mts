@@ -101,18 +101,20 @@ test('activation accepts only a synchronous boolean and resolves the current pro
 test('draft observers tolerate late, retired and malformed sources and release all subscriptions', async () => {
   const root = new Context()
   let drafts
-  const client = await root.plugin(ctx => { drafts = connectDrafts(ctx) })
+  const client = root.plugin(ctx => { drafts = connectDrafts(ctx) })
+  await client
   const empty = drafts.getSnapshot()
   const seen = []
   const stop = drafts.subscribe(() => seen.push([...drafts.getSnapshot()]))
   const listeners = new Set()
   let value = new Set(['draft'])
-  const plugin = await root.plugin(ctx => {
+  const plugin = root.plugin(ctx => {
     ctx.provide(DRAFT_SERVICE, {
       getSnapshot() { if (!value) throw Error('revoked'); return value },
       subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
     })
   })
+  await plugin
   await settle()
   assert.equal(drafts.getSnapshot(), value)
   for (value of [['bad snapshot'], { has: () => true }, new Map(), null]) assert.equal(drafts.getSnapshot(), empty)
@@ -124,7 +126,8 @@ test('draft observers tolerate late, retired and malformed sources and release a
   assert.equal(listeners.size, 0)
   assert.equal(drafts.getSnapshot(), empty)
   for (const subscribe of [null, () => undefined, () => { throw Error('detached') }]) {
-    const broken = await root.plugin(ctx => { ctx.provide(DRAFT_SERVICE, { getSnapshot: () => value, subscribe }) })
+    const broken = root.plugin(ctx => { ctx.provide(DRAFT_SERVICE, { getSnapshot: () => value, subscribe }) })
+    await broken
     await settle()
     assert.equal(drafts.getSnapshot(), empty)
     await broken.dispose()
@@ -280,4 +283,43 @@ test('helper subpath exports resolve to compiled dist .js and .d.ts files', asyn
     assert.ok(existsSync(resolve(root, target.default)), `${target.default} must exist`)
     assert.ok(existsSync(resolve(root, target.types)), `${target.types} must exist`)
   }
+})
+
+test('deletingSessionIds hides open archives and prevents deleted ACP targets from becoming local rows', async () => {
+  const { build } = await import('esbuild')
+  const { resolve } = await import('node:path')
+  const root = resolve(import.meta.dirname, '..')
+  const load = async (entry: string) => {
+    const res = await build({ entryPoints: [resolve(root, entry)], write: false, bundle: true, format: 'esm', platform: 'node' })
+    return import(`data:text/javascript;base64,${Buffer.from(res.outputFiles[0].contents).toString('base64')}`)
+  }
+  const { visibleArchive } = await load('src/archive.ts')
+  const { emptyCatalog, projectConversations } = await load('src/conversations.ts')
+  const list = {
+    ids: ['live', 'gone-soon'],
+    byId: {
+      live: { id: 'live', title: 'Live', origin: 'session', blank: false, updatedAt: 2, retainedBy: {} },
+      'gone-soon': { id: 'gone-soon', title: 'Gone soon', origin: 'session', blank: false, updatedAt: 1, retainedBy: {} },
+    },
+    phase: 'ready',
+    projectionsBySession: {},
+  }
+  assert.equal(visibleArchive(list, ['gone-soon'], 'gone-soon', []), 'gone-soon')
+  assert.equal(visibleArchive(list, ['gone-soon'], 'gone-soon', ['gone-soon']), null)
+
+  const snapshot = {
+    items: [
+      { id: 'c1', targetId: 'gone-soon', title: 'Deleting', label: 'ACP', state: 'idle', updatedAt: 10 },
+      { id: 'c2', targetId: 'already-gone', title: 'Deleted', label: 'ACP', state: 'idle', updatedAt: 9 },
+      { id: 'c3', title: 'Local only', label: 'ACP', state: 'idle', updatedAt: 8 },
+    ],
+  }
+  const projected = projectConversations(emptyCatalog, snapshot, list, [], {
+    pinnedSessionIds: [],
+    archivedSessionIds: [],
+    deletingSessionIds: ['gone-soon', 'already-gone'],
+    archivedFilter: 'default',
+  })
+  assert.deepEqual(projected.rows.map(row => row.id), ['acp:c3'])
+  assert.deepEqual([...projected.targets], [])
 })

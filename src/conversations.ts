@@ -62,14 +62,21 @@ export function projectConversations(
   let original: SessionId | undefined
   if (snapshot.items.length) {
     const idOf = new Map<string, SessionId>(list.ids.map(id => [id, id]))
+    const deleting = new Set<string>(rowState.deletingSessionIds)
     const workspaceOf = workspaceLookup(workspaces)
     const seen = new Set<string>()
-    const keys = new Set<string>([...idOf.keys(), ...rowState.archivedSessionIds, ...rowState.pinnedSessionIds])
+    const keys = new Set<string>([
+      ...idOf.keys(),
+      ...rowState.archivedSessionIds,
+      ...rowState.pinnedSessionIds,
+      ...rowState.deletingSessionIds,
+    ])
     for (const item of snapshot.items) {
       if (seen.has(item.id)) continue
       seen.add(item.id)
       const selected = item.id === snapshot.currentId
       if (item.targetId) {
+        if (deleting.has(item.targetId)) continue
         const target = idOf.get(item.targetId)
         if (target) {
           const summary = list.byId[target]

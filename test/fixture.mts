@@ -49,7 +49,8 @@ export async function enableClient({ ctx, slots }, client) {
     effects.add(remove)
     return remove
   }
-  const fiber = await ctx.plugin(client)
+  const fiber = ctx.plugin(client)
+  await fiber.settle()
   await settle()
   return async () => {
     for (const off of effects) off()
@@ -180,6 +181,7 @@ export function browserProps(f, groupBy = 'workspace-tree', filter = 'default') 
       { workspaceId: 'nested', title: 'Nested', path: '/work/child', sessionIds: members },
     ],
     phase: 'ready', state: 'ready', archivedSessionIds: ['a', 'b', 'stray', 'side', 'child', 'blank'], pinnedSessionIds: ['a'],
+    deletingSessionIds: [], capabilities: { sessionDelete: false },
   }
   const stored = {
     groupBy, orderBy: 'updated', archivedFilter: filter,

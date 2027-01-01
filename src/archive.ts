@@ -57,8 +57,13 @@ export function archiveSource(ctx: Context, own?: ArchiveViewer) {
 }
 
 /** Validate again against the list being painted while the two catalog streams catch up. */
-export function visibleArchive(list: SessionListState, archived: readonly SessionId[], id: SessionId | null) {
-  if (!id || !archived.includes(id)) return null
+export function visibleArchive(
+  list: SessionListState,
+  archived: readonly SessionId[],
+  id: SessionId | null,
+  deleting: readonly SessionId[] = [],
+) {
+  if (!id || !archived.includes(id) || deleting.includes(id)) return null
   const row = list.byId[id]
   return row?.id === id && isListedSession(row) && list.ids.includes(id)
     ? id : null
