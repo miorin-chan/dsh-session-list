@@ -11,6 +11,7 @@
 
 使用 Node.js 22.18 以上版本和 pnpm。
 从工作区构建时，先在此目录执行 `pnpm install --frozen-lockfile`，再构建使用方。
-运行 `npm run check` 检查共享库，按[接入说明](docs/README.md#构建与升级检查)重建相关插件后执行 `npm run test:clients`。
+运行 `pnpm run check` 检查共享库，
+按[接入说明](docs/README.md#构建与升级检查)重建相关插件后执行 `pnpm run test:clients`。
 
 参见[产品设计](DESIGN.md)及[插件接入清单与示例](docs/ecosystem.md)。

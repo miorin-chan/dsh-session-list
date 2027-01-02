@@ -13,7 +13,7 @@ These helpers bundle without React, CSS or a runtime dependency on this package.
 Row extensions can register directly with DSH and keep their existing lifecycle.
 
 Use Node.js 22.18 or newer and pnpm.
-Run `pnpm install --frozen-lockfile` here before building consumers, then run `npm run check`.
-Follow the [integration notes](docs/README.md) to rebuild affected clients and run `npm run test:clients`.
+Run `pnpm install --frozen-lockfile` here before building consumers, then run `pnpm run check`.
+Follow the [integration notes](docs/README.md) to rebuild affected clients and run `pnpm run test:clients`.
 
 See the [product design](DESIGN.md) and [plugin guide](docs/ecosystem.md) for handoff rules and entry points.

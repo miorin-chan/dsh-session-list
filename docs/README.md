@@ -122,7 +122,7 @@ for plugin in dsh-watched-sessions dsh-archived-session-viewer dsh-acp-agents ds
   npm --prefix "plugins/$plugin" test
   npm --prefix "plugins/$plugin" run check
   node tools/new-dsh-plugin/cli.mts --check "plugins/$plugin"
-  (cd "plugins/$plugin" && npm pack --dry-run --json)
+  (cd "plugins/$plugin" && pnpm pack --dry-run --json)
 done
 npm --prefix packages/dsh-session-list run test:clients
 ```
